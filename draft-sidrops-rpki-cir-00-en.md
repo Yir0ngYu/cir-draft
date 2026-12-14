@@ -241,15 +241,15 @@ Files present in the raw download view that are not listed on any candidate mani
 
 If a candidate manifest satisfies multiple failure conditions simultaneously, implementations MUST assign `reason` according to the strict precedence order `unavailable`, `invalid`, `stale`, `incomplete`, selecting the earliest applicable value.
 
-The following table summarizes the required field combinations across operational outcomes for a traversed CA.
+The following table summarizes how `reason`, `failed`, and `fallback` in a `FailedFetch` entry are populated across operational cases for a traversed CA.
 
-| Outcome | `reason` | `failed` | `fallback` |
+| Case | `reason` | `failed` | `fallback` |
 |---|---|---|---|
-| Sync failed; prior manifest kept | `unavailable` | Omitted | Prior |
-| New manifest rejected; cached used | `invalid`, `stale`, or `incomplete` | Rejected | Cached |
-| New manifest rejected; no cache | `invalid`, `stale`, or `incomplete` | Rejected | Omitted |
-| No manifest obtained; no cache | `unavailable` | Omitted | Omitted |
-| Current manifest adopted | No entry | N/A | N/A |
+| Sync failed, old used | `unavailable` | Omitted | Old manifest |
+| New rejected, fallback | `invalid`, `stale`, or `incomplete` | New manifest | Old manifest |
+| New rejected, no cache | `invalid`, `stale`, or `incomplete` | New manifest | Omitted |
+| None fetched, no cache | `unavailable` | Omitted | Omitted |
+| New manifest adopted | *(No entry)* | -- | -- |
 
 If an RP evaluates and rejects multiple candidate manifests for the same CA within a single run, such as an invalid candidate from RRDP followed by a distinct invalid candidate from an rsync fallback attempt, a separate `FailedFetch` entry MUST be recorded for each rejected candidate using the same `caCertificate`. When no failed fetches occur during a run, `failedFetches` MUST be encoded as an empty sequence.
 
