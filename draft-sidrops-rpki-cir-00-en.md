@@ -202,8 +202,8 @@ Neither `producedAt` nor `ccrHash` is included in the calculation of `fetchedPub
 
 `trustAnchors` contains one `TrustAnchorInput` entry for each configured Trust Anchor:
 
-* `talHash`: The digest of the raw bytes of the TAL file. Local filenames, file paths, and operator labels are excluded.
-* `certificate`: An OPTIONAL `ObjectRef` identifying the TA certificate actually used during the validation run. If no usable TA certificate was available, this field MUST be omitted.
+* `ski`: The 20-octet `SubjectKeyIdentifier` of the Trust Anchor public key, computed as the 160-bit SHA-1 hash of the value of the `subjectPublicKey` BIT STRING in accordance with Section 4.8.2 of [RFC6487]. This identifier is derivable directly from the configured TAL [RFC8630] or active Trust Anchor key [RFC9691] even when no TA certificate is obtained, is unaffected by local TAL file formatting, and aligns directly with CCR's `TrustAnchorState`.
+* `certificate`: An OPTIONAL `ObjectRef` identifying the TA certificate used as input during the validation run. If no TA certificate was available, this field MUST be omitted.
 
 Because TA certificates are not listed on any manifest, `trustAnchors` is included in the digest computations of both `fetchedPublicationPoints` and `validatedPublicationPoints`.
 
@@ -281,7 +281,7 @@ Both digests are deterministically recomputable from the contents of the CIR obj
 To guarantee that identical input evidence yields byte-for-byte identical DER encodings and digests across independent implementations, producers MUST enforce the following rules:
 
 1. **Deterministic Set Ordering:** Elements within every repeating collection (`trustAnchors`, `fetchedPublicationPoints.publicationPoints`, `problems`, `failedFetches`, and `validatedPublicationPoints.publicationPoints`) MUST be sorted in strictly ascending lexicographical order of the unsigned byte values of each element's complete DER encoding, and MUST NOT contain duplicate elements. Because DER encodes length octets ahead of content octets, shorter URIs precede longer URIs; implementations MUST NOT sort by raw URI string order.
-2. **Raw-Byte Hashing:** All object digests (`talHash`, `manifestHash`, `parentManifestHash`, `hash`, and `heldHash`) MUST be computed over the exact raw bytes held by the RP. Implementations MUST NOT parse and re-encode an object prior to hashing, even if the object is malformed or non-conformant.
+2. **Raw-Byte Hashing:** All object digests (`manifestHash`, `parentManifestHash`, `hash`, and `heldHash`) MUST be computed over the exact raw bytes held by the RP. Implementations MUST NOT parse and re-encode an object prior to hashing, even if the object is malformed or non-conformant.
 3. **Verbatim URIs:** All `URI` fields MUST preserve the exact character sequence as published in certificates, TALs, or manifests, without case folding, percent-encoding normalization, or path rewriting.
 4. **Empty Collections:** Any `OPTIONAL` collection (`problems`) that contains zero elements MUST be omitted entirely rather than encoded as an empty sequence. Any non-optional collection (`trustAnchors`, `publicationPoints`, `failedFetches`) that contains zero elements MUST be encoded as an empty DER `SEQUENCE` (`0x30 0x00`).
 5. **Timestamp Format:** `producedAt` MUST be encoded as a DER `GeneralizedTime` in UTC, accurate to whole seconds without fractional seconds and terminated by `"Z"` (`YYYYMMDDHHMMSSZ`).
@@ -323,7 +323,7 @@ CIR is a read-only diagnostic export format. It does not modify RP validation lo
 
 ## 6.1. Disclosure of Local Configuration and Topology
 
-`trustAnchors` and `fetchedPublicationPoints` expose the digests of all configured TALs, the URIs of adopted TA certificates, and every publication point URI present in the RP's raw download view. For operators deploying private RPKI trust anchors or internal publication points, sharing unredacted CIR records externally can reveal internal network naming and routing policy topology.
+`trustAnchors` and `fetchedPublicationPoints` expose the Subject Key Identifiers of all configured Trust Anchors, the URIs of TA certificates, and every publication point URI present in the RP's raw download view. For operators deploying private RPKI trust anchors or internal publication points, sharing unredacted CIR records externally can reveal internal network naming and routing policy topology.
 
 ## 6.2. Exposure of Fallback State and Implementation Fingerprints
 
@@ -359,6 +359,7 @@ Should the working group adopt CMS `ContentInfo` encapsulation and a dedicated m
 * **[RFC2119]** Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, DOI 10.17487/RFC2119, March 1997, <https://www.rfc-editor.org/info/rfc2119>.
 * **[RFC4055]** Schaad, J., Kaliski, B., and R. Housley, "Additional Algorithms and Identifiers for RSA Cryptography for use in the Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile", RFC 4055, DOI 10.17487/RFC4055, June 2005, <https://www.rfc-editor.org/info/rfc4055>.
 * **[RFC6480]** Lepinski, M. and S. Kent, "An Infrastructure to Support Secure Internet Routing", RFC 6480, DOI 10.17487/RFC6480, February 2012, <https://www.rfc-editor.org/info/rfc6480>.
+* **[RFC6487]** Huston, G., Michaelson, G., and R. Loomans, "A Profile for X.509 PKIX Resource Certificates", RFC 6487, DOI 10.17487/RFC6487, February 2012, <https://www.rfc-editor.org/info/rfc6487>.
 * **[RFC6488]** Lepinski, M., Chi, A., and S. Kent, "Signed Object Template for the Resource Public Key Infrastructure (RPKI)", RFC 6488, DOI 10.17487/RFC6488, February 2012, <https://www.rfc-editor.org/info/rfc6488>.
 * **[RFC8174]** Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, DOI 10.17487/RFC8174, May 2017, <https://www.rfc-editor.org/info/rfc8174>.
 * **[RFC9286]** Austein, R., Huston, G., Kent, S., and M. Lepinski, "Manifests for the Resource Public Key Infrastructure (RPKI)", RFC 9286, DOI 10.17487/RFC9286, June 2022, <https://www.rfc-editor.org/info/rfc9286>.
@@ -411,7 +412,7 @@ RpkiCanonicalInputRepresentation ::= SEQUENCE {
 }
 
 TrustAnchorInput ::= SEQUENCE {
-    talHash                     Digest,
+    ski                         SubjectKeyIdentifier,
     certificate             [0] ObjectRef OPTIONAL
 }
 
@@ -473,6 +474,8 @@ ObjectRef ::= SEQUENCE {
     hash                        Digest
 }
 
+SubjectKeyIdentifier ::= OCTET STRING (SIZE(20))
+
 Digest ::= OCTET STRING (SIZE(32))
 
 URI ::= IA5String (SIZE(1..MAX))
@@ -507,7 +510,7 @@ This initial specification prioritizes a self-contained data model and straightf
 
 * **Compact and Differential Encoding:** Listing full publication point sets independently in `fetchedPublicationPoints`, `validatedPublicationPoints`, and an accompanying CCR keeps each category self-contained and simple to inspect, at the cost of repeating unchanged publication point references. Future revisions could introduce a shared manifest table or differential encoding relative to `validatedPublicationPoints` or CCR.
 * **Raw Download View Garbage-Collection Boundaries:** RP implementations vary in when they purge unreferenced or orphaned files from local storage, which can affect untraversed `.mft` entries in `fetchedPublicationPoints`. Implementation experience will inform whether `fetchedPublicationPoints` should distinguish active repository candidates from unreferenced local remnants or specify filtering rules prior to export.
-* **Trust Anchor Identification and TAK Rollovers:** Under in-band Trust Anchor Key (TAK) rollovers [RFC9691], RPs transition to a successor TA key after an acceptance timer without receiving a standardized TAL file, and may concurrently observe a candidate successor TA certificate while still validating with the predecessor TA certificate. Future revisions should evaluate identifying Trust Anchors by the digest of the TA's DER-encoded `SubjectPublicKeyInfo` rather than raw `.tal` file bytes (`talHash`), and separating observed candidate TA certificates from the adopted TA certificate so that TAK rollover timing differences are not misclassified as observation discrepancies.
+* **Candidate TA Certificates During TAK Rollovers:** Using `ski` in `TrustAnchorInput` identifies the active Trust Anchor key without depending on local `.tal` file bytes. However, during an in-band Trust Anchor Key (TAK) rollover acceptance window [RFC9691], an RP may concurrently fetch a candidate successor TA certificate while still validating with the predecessor TA certificate. Future revisions can evaluate whether observed candidate TA certificates should be recorded separately from the TA certificate used for validation.
 * **Transport-Layer Diagnostics:** Metadata such as the transport protocol used per repository, RRDP session and serial numbers, and transport-level fallback events are excluded from content digests because they do not represent data differences, but could be added in an optional diagnostic extension block.
 * **Finer-Grained Failure Subcodes:** While the four primary `FetchFailureReason` values ensure deterministic classification, optional secondary subcodes could distinguish specific `invalid` causes such as signature verification failure, EE certificate revocation, or manifest number decrease or reset.
 * **Non-Strict Partial Adoption Semantics:** If an implementation operating outside strict [RFC9286] rules discards individual corrupted objects while still adopting unaffected objects from the same publication point, additional annotations would be needed to express partial publication-point adoption.
