@@ -277,9 +277,13 @@ Both digests are deterministically recomputable from the contents of the CIR obj
 
 ## 4.8. Canonicalization Rules
 
-To guarantee that identical input evidence yields byte-for-byte identical DER encodings and digests across independent implementations, producers MUST enforce the following rules:
+To guarantee that identical input evidence yields identical digests and consistent encodings across independent implementations, producers MUST enforce the following rules:
 
-1. **Deterministic Set Ordering:** Elements within every repeating collection (`trustAnchors`, `fetchedPublicationPoints.publicationPoints`, `problems`, `failedFetches`, and `validatedPublicationPoints.publicationPoints`) MUST be sorted in strictly ascending lexicographical order of the unsigned byte values of each element's complete DER encoding, and MUST NOT contain duplicate elements. Because DER encodes length octets ahead of content octets, shorter URIs precede longer URIs; implementations MUST NOT sort by raw URI string order.
+1. **Deterministic Ordering:** Repeating collections MUST NOT contain duplicate elements. Collections included in digest computations MUST be sorted in ascending unsigned byte order as follows, aligning with the ordering conventions of CCR [I-D.ietf-sidrops-rpki-ccr]:
+   * `fetchedPublicationPoints.publicationPoints` and `validatedPublicationPoints.publicationPoints` MUST be sorted by `point.manifestHash`, breaking ties by `point.manifestUri` in ASCII byte order and, for `validatedPublicationPoints`, then by `parentManifestHash`, with an omitted `parentManifestHash` ordered before a present value.
+   * `trustAnchors` MUST be sorted by `ski`, breaking ties by `certificate.hash` and `certificate.uri` if present.
+   * `problems` within a `FetchedPublicationPoint` MUST be sorted by `uri` in ASCII byte order.
+   * `failedFetches` is excluded from digest calculations and has no ordering requirement beyond element uniqueness.
 2. **Raw-Byte Hashing:** All object digests (`manifestHash`, `parentManifestHash`, `hash`, and `heldHash`) MUST be computed over the exact raw bytes held by the RP. Implementations MUST NOT parse and re-encode an object prior to hashing, even if the object is malformed or non-conformant.
 3. **Verbatim URIs:** All `URI` fields MUST preserve the exact character sequence as published in certificates, TALs, TAK objects, or manifests, without case folding, percent-encoding normalization, or path rewriting.
 4. **Empty Collections:** Any `OPTIONAL` collection (`problems`) that contains zero elements MUST be omitted entirely rather than encoded as an empty sequence. Any non-optional collection (`trustAnchors`, `publicationPoints`, `failedFetches`) that contains zero elements MUST be encoded as an empty DER `SEQUENCE` (`0x30 0x00`).
