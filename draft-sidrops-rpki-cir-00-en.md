@@ -18,7 +18,7 @@ keywords:
 
 Independently implemented and operated Resource Public Key Infrastructure (RPKI) Relying Parties (RPs) frequently derive different validated outputs from the global RPKI repository system. While the Canonical Cache Representation (CCR) enables direct comparison of RP validation outputs to detect discrepancies, output comparison alone cannot determine where a discrepancy arose. Because rejected and failed candidate objects are discarded prior to output generation, an output representation preserves no record of whether two RPs observed different repository data, made different fallback selections from identical data, or validated identical inputs differently.
 
-This document specifies the RPKI Canonical Input Representation (CIR), an optional, Distinguished Encoding Rules (DER) encoded diagnostic format that complements CCR on the input side. Representing each publication point by its manifest, a CIR record captures three categories of evidence for a single RP validation run: the publication points present in the RP's raw download view, the publication points where a failed fetch occurred together with the resulting fallback decision, and the publication points adopted for object validation. Used alongside the CCR from the same run, CIR provides an interoperable evidence chain for locating RPKI discrepancies across implementations without modifying existing publication, synchronization, or validation protocols.
+This document specifies the RPKI Canonical Input Representation (CIR), an optional, Distinguished Encoding Rules (DER) encoded diagnostic format encapsulated in a Cryptographic Message Syntax (CMS) `ContentInfo` container that complements CCR on the input side. Representing each publication point by its manifest, a CIR record captures three categories of evidence for a single RP validation run: the publication points present in the RP's raw download view, the publication points where a failed fetch occurred together with the resulting fallback decision, and the publication points adopted for object validation. Used alongside the CCR from the same run, CIR provides an interoperable evidence chain for locating RPKI discrepancies across implementations without modifying existing publication, synchronization, or validation protocols.
 
 # Status of This Memo
 
@@ -174,27 +174,34 @@ CIR defines two elementary object reference structures:
 
 Two references with identical URIs but different hashes MUST be treated as distinct entries.
 
-## 4.2. Top-Level Structure
+## 4.2. CMS Encapsulation and Top-Level Structure
 
-A CIR object is a DER-encoded `RpkiCanonicalInputRepresentation` value with the following logical hierarchy:
+Aligning with CCR [I-D.ietf-sidrops-rpki-ccr], a serialized CIR object MUST be encapsulated in a DER-encoded Cryptographic Message Syntax (CMS) `ContentInfo` structure [RFC5652] [RFC6268] as follows:
+
+* `contentType` MUST be `id-ct-rpkiCanonicalInputRepresentation` (`1.2.840.113549.1.9.16.1.TBD`).
+* `content` MUST carry the `RpkiCanonicalInputRepresentation` value.
+
+Like CCR, a CIR object uses bare `ContentInfo` framing for self-identification rather than CMS `SignedData`. The logical hierarchy is as follows:
 
 ```
-RpkiCanonicalInputRepresentation
- +-- version                   INTEGER (DEFAULT 0)
- +-- hashAlg                   OBJECT IDENTIFIER
- +-- producedAt                GeneralizedTime
- +-- ccrHash                   Digest (OPTIONAL)
- +-- trustAnchors              SEQUENCE OF TrustAnchorInput
- +-- fetchedPublicationPoints  FetchedPublicationPoints
- |    +-- digest               Digest
- |    +-- publicationPoints    SEQUENCE OF FetchedPublicationPoint
- +-- failedFetches             SEQUENCE OF FailedFetch
- +-- validatedPublicationPoints ValidatedPublicationPoints
-      +-- digest               Digest
-      +-- publicationPoints    SEQUENCE OF ValidatedPublicationPoint
+ContentInfo
+ +-- contentType  id-ct-rpkiCanonicalInputRepresentation
+ +-- content      RpkiCanonicalInputRepresentation
+    +-- version                 INTEGER (DEFAULT 0)
+    +-- hashAlg                 OBJECT IDENTIFIER
+    +-- producedAt              GeneralizedTime
+    +-- ccrHash                 Digest (OPTIONAL)
+    +-- trustAnchors            SEQUENCE OF TrustAnchorInput
+    +-- fetchedPublicationPoints FetchedPublicationPoints
+    |  +-- digest               Digest
+    |  +-- publicationPoints    SEQUENCE OF FetchedPublicationPoint
+    +-- failedFetches           SEQUENCE OF FailedFetch
+    +-- validatedPublicationPoints ValidatedPublicationPoints
+       +-- digest               Digest
+       +-- publicationPoints    SEQUENCE OF ValidatedPublicationPoint
 ```
 
-In version `0` of this specification, `hashAlg` MUST be `id-sha256` (`2.16.840.1.101.3.4.2.1`) [RFC4055]. `producedAt` records the UTC timestamp at which the CIR record was generated. When a CCR record is generated for the same validation run, `ccrHash` SHOULD be present and MUST contain the digest of the complete DER-encoded CCR object.
+In version `0` of this specification, `hashAlg` MUST be `id-sha256` (`2.16.840.1.101.3.4.2.1`) [RFC4055]. `producedAt` records the UTC timestamp at which the CIR record was generated. When a CCR record is generated for the same validation run, `ccrHash` SHOULD be present and MUST contain the digest of the complete DER-encoded CCR `ContentInfo` object.
 
 Neither `producedAt` nor `ccrHash` is included in the calculation of `fetchedPublicationPoints.digest` or `validatedPublicationPoints.digest`.
 
@@ -344,15 +351,77 @@ Generating `fetchedPublicationPoints` requires scanning and structurally parsing
 
 # 7. IANA Considerations
 
-## 7.1. SMI Security for PKIX Module Identifier
+## 7.1. SMI Security for S/MIME Module Identifier
 
-IANA is requested to allocate an object identifier in the "SMI Security for PKIX Module Identifier" registry (`1.3.6.1.5.5.7.0`) for the ASN.1 module defined in Appendix A:
+IANA is requested to allocate an object identifier in the "SMI Security for S/MIME Module Identifier" registry (`1.2.840.113549.1.9.16.0`) for the ASN.1 module defined in Appendix A:
 
-| Decimal | Description | Reference |
+| Decimal | Description | References |
 |---|---|---|
-| TBD | `id-mod-rpki-cir-2026` | This document, Appendix A |
+| TBD | `id-mod-rpkiCIR-2026` | This document, Appendix A |
 
-Should the working group adopt CMS `ContentInfo` encapsulation and a dedicated media type in a subsequent revision as discussed in Appendix C, corresponding registration requests for the "SMI Security for PKIX CMS Content Type" and "Media Types" registries will be added to this section.
+## 7.2. SMI Security for S/MIME CMS Content Type
+
+IANA is requested to allocate an object identifier in the "SMI Security for S/MIME CMS Content Type" registry (`1.2.840.113549.1.9.16.1`) for the CIR content type:
+
+| Decimal | Description | References |
+|---|---|---|
+| TBD | `id-ct-rpkiCanonicalInputRepresentation` | This document, Section 4.2 and Appendix A |
+
+## 7.3. Media Types
+
+IANA is requested to register two media types in the "Media Types" registry in accordance with [RFC6838], mirroring the uncompressed and gzip-compressed media types defined for CCR [I-D.ietf-sidrops-rpki-ccr].
+
+### 7.3.1. `application/rpki-cir`
+
+* **Type name:** `application`
+* **Subtype name:** `rpki-cir`
+* **Required parameters:** N/A
+* **Optional parameters:** N/A
+* **Encoding considerations:** binary (DER-encoded ASN.1 wrapped in CMS `ContentInfo`)
+* **Security considerations:** See Section 6 of this document.
+* **Interoperability considerations:** N/A
+* **Published specification:** This document.
+* **Applications that use this media type:** RPKI Relying Party implementations, operators, and monitoring tools exchanging canonical input diagnostic records.
+* **Fragment identifier considerations:** N/A
+* **Additional information:**
+  * Magic number(s): N/A
+  * File extension(s): `.cir`
+  * Macintosh file type code(s): N/A
+* **Person & email address to contact for further information:** IETF SIDROPS Working Group (`sidrops@ietf.org`)
+* **Intended usage:** COMMON
+* **Restrictions on usage:** N/A
+* **Author:** IETF SIDROPS Working Group
+* **Change controller:** IETF
+
+### 7.3.2. `application/rpki-cir+gzip`
+
+* **Type name:** `application`
+* **Subtype name:** `rpki-cir+gzip`
+* **Required parameters:** N/A
+* **Optional parameters:** N/A
+* **Encoding considerations:** binary (gzip-compressed `application/rpki-cir`)
+* **Security considerations:** See Section 6 of this document and [RFC6713].
+* **Interoperability considerations:** N/A
+* **Published specification:** This document.
+* **Applications that use this media type:** RPKI Relying Party implementations, operators, and monitoring tools archiving or transferring compressed canonical input diagnostic records.
+* **Fragment identifier considerations:** N/A
+* **Additional information:**
+  * Magic number(s): First two octets are `0x1f, 0x8b`
+  * File extension(s): `.cir.gz`
+  * Macintosh file type code(s): N/A
+* **Person & email address to contact for further information:** IETF SIDROPS Working Group (`sidrops@ietf.org`)
+* **Intended usage:** COMMON
+* **Restrictions on usage:** N/A
+* **Author:** IETF SIDROPS Working Group
+* **Change controller:** IETF
+
+## 7.4. RPKI Repository Name Schemes
+
+IANA is requested to register the `.cir` file extension in the "RPKI Repository Name Schemes" registry [RFC6481]:
+
+| Filename Extension | RPKI Object | Reference |
+|---|---|---|
+| `.cir` | Canonical Input Representation | This document |
 
 # 8. References
 
@@ -360,6 +429,8 @@ Should the working group adopt CMS `ContentInfo` encapsulation and a dedicated m
 
 * **[RFC2119]** Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, DOI 10.17487/RFC2119, March 1997, <https://www.rfc-editor.org/info/rfc2119>.
 * **[RFC4055]** Schaad, J., Kaliski, B., and R. Housley, "Additional Algorithms and Identifiers for RSA Cryptography for use in the Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile", RFC 4055, DOI 10.17487/RFC4055, June 2005, <https://www.rfc-editor.org/info/rfc4055>.
+* **[RFC5652]** Housley, R., "Cryptographic Message Syntax (CMS)", STD 70, RFC 5652, DOI 10.17487/RFC5652, September 2009, <https://www.rfc-editor.org/info/rfc5652>.
+* **[RFC6268]** Schaad, J. and S. Turner, "Additional New ASN.1 Modules for the Cryptographic Message Syntax (CMS) and the Public Key Infrastructure Using X.509 (PKIX)", RFC 6268, DOI 10.17487/RFC6268, July 2011, <https://www.rfc-editor.org/info/rfc6268>.
 * **[RFC6480]** Lepinski, M. and S. Kent, "An Infrastructure to Support Secure Internet Routing", RFC 6480, DOI 10.17487/RFC6480, February 2012, <https://www.rfc-editor.org/info/rfc6480>.
 * **[RFC6487]** Huston, G., Michaelson, G., and R. Loomans, "A Profile for X.509 PKIX Resource Certificates", RFC 6487, DOI 10.17487/RFC6487, February 2012, <https://www.rfc-editor.org/info/rfc6487>.
 * **[RFC6488]** Lepinski, M., Chi, A., and S. Kent, "Signed Object Template for the Resource Public Key Infrastructure (RPKI)", RFC 6488, DOI 10.17487/RFC6488, February 2012, <https://www.rfc-editor.org/info/rfc6488>.
@@ -371,8 +442,10 @@ Should the working group adopt CMS `ContentInfo` encapsulation and a dedicated m
 
 ## 8.2. Informative References
 
-* **[RFC5652]** Housley, R., "Cryptographic Message Syntax (CMS)", STD 70, RFC 5652, DOI 10.17487/RFC5652, September 2009, <https://www.rfc-editor.org/info/rfc5652>.
+* **[RFC6481]** Huston, G., Loomans, R., and G. Michaelson, "A Profile for Resource Certificate Repository Structure", RFC 6481, DOI 10.17487/RFC6481, February 2012, <https://www.rfc-editor.org/info/rfc6481>.
+* **[RFC6713]** Levine, J., "The 'application/zlib' and 'application/gzip' Media Types", RFC 6713, DOI 10.17487/RFC6713, August 2012, <https://www.rfc-editor.org/info/rfc6713>.
 * **[RFC6811]** Mohapatra, P., Scudder, J., Ward, D., Bush, R., and R. Austein, "BGP Prefix Origin Validation", RFC 6811, DOI 10.17487/RFC6811, January 2013, <https://www.rfc-editor.org/info/rfc6811>.
+* **[RFC6838]** Freed, N., Klensin, J., and T. Hansen, "Media Type Specifications and Registration Procedures", BCP 13, RFC 6838, DOI 10.17487/RFC6838, January 2013, <https://www.rfc-editor.org/info/rfc6838>.
 * **[RFC8182]** Bruijnzeels, T., Muravskiy, O., Weber, B., and R. Austein, "The RPKI Repository Delta Protocol (RRDP)", RFC 8182, DOI 10.17487/RFC8182, July 2017, <https://www.rfc-editor.org/info/rfc8182>.
 * **[RFC8210]** Bush, R. and R. Austein, "The Resource Public Key Infrastructure (RPKI) to Router Protocol, Version 1", RFC 8210, DOI 10.17487/RFC8210, September 2017, <https://www.rfc-editor.org/info/rfc8210>.
 * **[RFC8416]** Ma, D., Mandelberg, D., and T. Bruijnzeels, "Simplified Local Internet Number Resource Management with the RPKI (SLURM)", RFC 8416, DOI 10.17487/RFC8416, August 2018, <https://www.rfc-editor.org/info/rfc8416>.
@@ -395,12 +468,27 @@ This appendix is normative.
 
 ```asn1
 RPKI-CIR-2026
-  { iso(1) identified-organization(3) dod(6) internet(1)
-    security(5) mechanisms(5) pkix(7) id-mod(0)
-    id-mod-rpki-cir-2026(TBD) }
+  { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
+    pkcs-9(9) id-smime(16) id-mod(0) id-mod-rpkiCIR-2026(TBD) }
 
 DEFINITIONS IMPLICIT TAGS ::=
 BEGIN
+
+IMPORTS
+  CONTENT-TYPE
+  FROM CryptographicMessageSyntax-2010  -- [RFC6268]
+    { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
+      pkcs-9(9) smime(16) modules(0) id-mod-cms-2009(58) } ;
+
+ct-rpkiCanonicalInputRepresentation CONTENT-TYPE ::= {
+    TYPE RpkiCanonicalInputRepresentation
+    IDENTIFIED BY id-ct-rpkiCanonicalInputRepresentation
+}
+
+id-ct-rpkiCanonicalInputRepresentation OBJECT IDENTIFIER ::= {
+    iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
+    pkcs-9(9) id-smime(16) id-ct(1) cir(TBD)
+}
 
 RpkiCanonicalInputRepresentation ::= SEQUENCE {
     version                 [0] INTEGER DEFAULT 0,
@@ -515,4 +603,3 @@ This initial specification prioritizes a self-contained data model and straightf
 * **Transport-Layer Diagnostics:** Metadata such as the transport protocol used per repository, RRDP session and serial numbers, and transport-level fallback events are excluded from content digests because they do not represent data differences, but could be added in an optional diagnostic extension block.
 * **Finer-Grained Failure Subcodes:** While the four primary `FetchFailureReason` values ensure deterministic classification, optional secondary subcodes could distinguish specific `invalid` causes such as signature verification failure, EE certificate revocation, or manifest number decrease or reset.
 * **Non-Strict Partial Adoption Semantics:** If an implementation operating outside strict [RFC9286] rules discards individual corrupted objects while still adopting unaffected objects from the same publication point, additional annotations would be needed to express partial publication-point adoption.
-* **CMS Encapsulation and Media Type Registration:** To align framing with CCR [I-D.ietf-sidrops-rpki-ccr] and provide self-identifying wire objects, future revisions may wrap `RpkiCanonicalInputRepresentation` in a Cryptographic Message Syntax (CMS) `ContentInfo` container [RFC5652] with a dedicated content type OID, media type, and file extension.
