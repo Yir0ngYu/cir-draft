@@ -241,7 +241,7 @@ Files present in the raw download view that are not listed on any candidate mani
 
 If a candidate manifest satisfies multiple failure conditions simultaneously, implementations MUST assign `reason` according to the strict precedence order `unavailable`, `invalid`, `stale`, `incomplete`, selecting the earliest applicable value.
 
-Table 1 summarizes the required field combinations across operational outcomes for a traversed CA.
+The following table summarizes the required field combinations across operational outcomes for a traversed CA.
 
 | Outcome | `reason` | `failed` | `fallback` |
 |---|---|---|---|
@@ -250,7 +250,6 @@ Table 1 summarizes the required field combinations across operational outcomes f
 | New manifest rejected; no cache | `invalid`, `stale`, or `incomplete` | Rejected | Omitted |
 | No manifest obtained; no cache | `unavailable` | Omitted | Omitted |
 | Current manifest adopted | No entry | N/A | N/A |
-{: #tab-failed-fetch title="Encoding of FailedFetch Entries"}
 
 If an RP evaluates and rejects multiple candidate manifests for the same CA within a single run, such as an invalid candidate from RRDP followed by a distinct invalid candidate from an rsync fallback attempt, a separate `FailedFetch` entry MUST be recorded for each rejected candidate using the same `caCertificate`. When no failed fetches occur during a run, `failedFetches` MUST be encoded as an empty sequence.
 
@@ -348,7 +347,6 @@ IANA is requested to allocate an object identifier in the "SMI Security for PKIX
 | Decimal | Description | Reference |
 |---|---|---|
 | TBD | `id-mod-rpki-cir-2026` | This document, Appendix A |
-{: #tab-iana-mod title="SMI Security for PKIX Module Identifier Registration"}
 
 Should the working group adopt CMS `ContentInfo` encapsulation and a dedicated media type in a subsequent revision as discussed in Appendix C, corresponding registration requests for the "SMI Security for PKIX CMS Content Type" and "Media Types" registries will be added to this section.
 
@@ -487,7 +485,7 @@ END
 
 This appendix is informative.
 
-Consider a CA (`CA-X`) that changes its manifest filename while resetting the manifest number in the new manifest (`new.mft`). `RP-1` implements the updated manifest handling rules of [RFC9981] and adopts `new.mft`. `RP-2` enforces legacy rules, treats the reset manifest number under the new filename as invalid, rejects `new.mft`, and falls back to a previously cached manifest (`old.mft`). Both RPs synchronize during the same window and hold identical files in their raw download views, including both `new.mft` and the lingering `old.mft`. Table 3 summarizes the resulting CIR fields for `CA-X`.
+Consider a CA (`CA-X`) that changes its manifest filename while resetting the manifest number in the new manifest (`new.mft`). `RP-1` implements the updated manifest handling rules of [RFC9981] and adopts `new.mft`. `RP-2` enforces legacy rules, treats the reset manifest number under the new filename as invalid, rejects `new.mft`, and falls back to a previously cached manifest (`old.mft`). Both RPs synchronize during the same window and hold identical files in their raw download views, including both `new.mft` and the lingering `old.mft`. The following table summarizes the resulting CIR fields for `CA-X`.
 
 | CIR Field | RP-1 | RP-2 |
 |---|---|---|
@@ -496,7 +494,6 @@ Consider a CA (`CA-X`) that changes its manifest filename while resetting the ma
 | `failedFetches` | Empty | `CA-X`: `invalid`, failed `new.mft`, fallback `old.mft` |
 | `validated` (`CA-X` entry) | `new.mft` | `old.mft` |
 | `validated` digest | `V1` | `V2` (not equal) |
-{: #tab-example-fallback title="CIR Comparison Under a Manifest Fallback Discrepancy"}
 
 Comparing the two records immediately yields matching `fetchedPublicationPoints.digest` values (`H1`), ruling out network unreachability, RRDP mirror inconsistency, or truncated downloads. The difference in `failedFetches` classifies the discrepancy as a **Selection Discrepancy** and pinpoints `CA-X`, the `invalid` rejection of `new.mft`, and the fallback to `old.mft`, directing investigation straight to manifest filename and number handling rules.
 
