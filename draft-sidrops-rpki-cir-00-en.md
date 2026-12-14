@@ -32,7 +32,7 @@ Internet-Drafts are draft documents valid for a maximum of six months and may be
 
 ## 1.1. Operational Context and Output Discrepancies
 
-Network operators commonly run multiple distinct Resource Public Key Infrastructure (RPKI) [RFC6480] Relying Party (RP) implementations concurrently to improve operational resilience, and neighboring Autonomous Systems independently deploy different RP software packages.
+Multiple independent Resource Public Key Infrastructure (RPKI) [RFC6480] Relying Party (RP) implementations are in production use across the Internet, and operators often run more than one implementation for resilience.
 
 In practice, distinct RP implementations operating against the global RPKI repository system regularly produce divergent validation outputs. Measurements of four major RP implementations running side by side have shown differences of more than 7,000 Validated ROA Payloads (VRPs) across over 8,000 IP prefixes [CURE] [CURE-BLOG], along with dozens of undocumented behavioral differences [FAULT-DRAFTS]. Post-mortem analyses of production incidents [RIPE-2020] [RIPE-2021] confirm that such divergence directly causes routing inconsistency, where a route announcement is accepted as RPKI-valid by one router while rejected as RPKI-invalid by another router [RFC6811] within the same network or in an adjacent network.
 
