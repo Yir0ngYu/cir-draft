@@ -1,6 +1,6 @@
 ---
 title: "A Profile for Resource Public Key Infrastructure (RPKI) Canonical Input Representation (CIR)"
-abbrev: "RPKI Canonical Input Representation (CIR)"
+abbrev: "RPKI Canonical Input Representation"
 docname: draft-yu-sidrops-rpki-cir-00
 category: std
 submissionType: IETF
