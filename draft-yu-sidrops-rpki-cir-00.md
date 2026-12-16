@@ -219,11 +219,9 @@ A CIR record captures three categories of input evidence for a single validation
 
 1. **Fetched Publication Points (`fetchedPublicationPoints`):** All candidate publication points present in the RP's raw download view after synchronization.
 2. **Failed Fetches (`failedFetches`):** Every traversed CA publication point where the RP could not adopt current repository data, recording the failure reason, any rejected candidate manifest, and any fallback manifest selected from previously cached objects.
-3. **Validated Publication Points (`validatedPublicationPoints`):** Every traversed CA publication point whose manifest passed publication-point checks and was formally adopted as input for payload object validation.
+3. **Adopted Publication Points (`adoptedPublicationPoints`):** Every traversed CA publication point whose manifest passed publication-point checks, or was retained via fallback from previously cached objects, and was adopted as input for payload object validation.
 
-In this document, `validatedPublicationPoints` denotes publication points whose manifests were accepted to supply objects to the validator, rather than a post-validation set of individual signed objects.
-
-Because `fetchedPublicationPoints` and `validatedPublicationPoints` typically contain tens of thousands of entries, each carries a digest for fast comparison: when digests match, the entire category can be skipped; when digests differ, the underlying sets are compared to isolate differing publication points. Under normal operating conditions, `failedFetches` contains few or no entries and is compared directly entry by entry without a separate digest.
+Because `fetchedPublicationPoints` and `adoptedPublicationPoints` typically contain tens of thousands of entries, each carries a digest for fast comparison: when digests match, the entire category can be skipped; when digests differ, the underlying sets are compared to isolate differing publication points. Under normal operating conditions, `failedFetches` contains few or no entries and is compared directly entry by entry without a separate digest.
 
 ## Representing Publication Points by Manifests {#sec-manifest-unit}
 
@@ -268,20 +266,20 @@ Upon a failed fetch, Section 6.6 of {{RFC9286}} specifies that the RP should con
 
 Together, `fetchedPublicationPoints` and `failedFetches` separate data availability from validation policy. When repository synchronization fails and the raw download view retains a prior manifest, that prior manifest still appears in `fetchedPublicationPoints`, while `failedFetches` records an entry with reason `unavailable` and the retained manifest as `fallback`. This explicitly distinguishes an RP that never obtained new repository data (`unavailable`) from an RP that obtained new data and rejected it (`invalid`, `stale`, or `incomplete`).
 
-## Validated Publication Points {#sec-model-validated}
+## Adopted Publication Points {#sec-model-adopted}
 
-`validatedPublicationPoints` records the manifest ultimately adopted for every CA publication point reached during certificate tree traversal, whether newly fetched or retained via fallback. Publication points that were not traversed, as well as publication points abandoned because a failed fetch occurred with no usable fallback, are excluded.
+`adoptedPublicationPoints` records the manifest ultimately adopted for every CA publication point reached during certificate tree traversal, whether newly fetched or retained via fallback. Publication points that were not traversed, as well as publication points abandoned because a failed fetch occurred with no usable fallback, are excluded.
 
-Under the all-or-nothing publication point semantics of {{RFC9286}}, adopting a manifest implies adopting every file listed on it; individual payload objects therefore need not be enumerated in CIR. Once a manifest is adopted, the validation failure of an individual non-CA signed object listed on that manifest does not remove the publication point from `validatedPublicationPoints`; object-level outcomes are captured in CCR. Conversely, if a subordinate CA certificate listed on an adopted manifest fails validation, the child publication point designated by that subordinate CA certificate is not traversed and consequently does not appear in `validatedPublicationPoints`.
+Under the all-or-nothing publication point semantics of {{RFC9286}}, adopting a manifest implies adopting every file listed on it; individual payload objects therefore need not be enumerated in CIR. Once a manifest is adopted, the validation failure of an individual non-CA signed object listed on that manifest does not remove the publication point from `adoptedPublicationPoints`; object-level outcomes are captured in CCR. Conversely, if a subordinate CA certificate listed on an adopted manifest fails validation, the child publication point designated by that subordinate CA certificate is not traversed and consequently does not appear in `adoptedPublicationPoints`.
 
-RPKI publication URIs do not reflect the certificate hierarchy, particularly when delegated CAs host repositories under independent domains. Each entry in `validatedPublicationPoints` therefore also records the manifest hash of the parent publication point from which the RP traversed into it, omitting this link only for root publication points directly under a Trust Anchor certificate. Recording parent linkage captures the RP's actual publication-point traversal tree directly in CIR, enabling tools to collapse omitted downstream subtrees and locate a diverging parent-child edge without retrieving raw manifests or certificates from an archive.
+RPKI publication URIs do not reflect the certificate hierarchy, particularly when delegated CAs host repositories under independent domains. Each entry in `adoptedPublicationPoints` therefore also records the manifest hash of the parent publication point from which the RP traversed into it, omitting this link only for root publication points directly under a Trust Anchor certificate. Recording parent linkage captures the RP's actual publication-point traversal tree directly in CIR, enabling tools to collapse omitted downstream subtrees and locate a diverging parent-child edge without retrieving raw manifests or certificates from an archive.
 
 ## Relationship Among Categories and Interaction with CCR {#sec-ccr-rel}
 
 Each of the three CIR categories is recorded completely and independently so readers do not need to derive one section from another. Conceptually, the categories satisfy the following set relationship:
 
 ~~~
-validated = fetched - untraversed - failed + fallback
+adopted = fetched - untraversed - failed + fallback
 ~~~
 
 Untraversed publication points present in the raw download view arise from three sources:
@@ -295,7 +293,7 @@ CIR is specified as a standalone companion specification to CCR {{I-D.ietf-sidro
 * **Distinct Semantics:** CCR represents post-validation cache state; two RPs that derive identical validated outputs produce identical CCRs. CIR captures pre-validation observation and selection evidence, which can differ substantially even when two RPs produce identical CCRs.
 * **Decoupled Export:** CCR is suited to lightweight routine state monitoring and router-cache auditing, whereas CIR retains unverified candidates and diagnostic failure records. Separating the specifications allows operators to configure CIR export frequency and retention independently.
 
-At the data level, CIR can optionally record the hash of the CCR file from the same validation run in `ccrHash`, allowing tools to confirm that both files come from the same run without requiring any changes to CCR. Both formats represent publication points via manifests: while CCR's `ManifestState` records a flat set of manifest instances, `validatedPublicationPoints` additionally preserves the parent-child traversal tree across publication points, and its set of adopted manifest hashes mirrors CCR's `ManifestState` as a built-in self-consistency check for a single RP run. Together, CIR and CCR trace a continuous evidence chain from fetched publication points, through failed fetches and adopted publication points, to CCR manifest state and final VRPs.
+At the data level, CIR can optionally record the hash of the CCR file from the same validation run in `ccrHash`, allowing tools to confirm that both files come from the same run without requiring any changes to CCR. Both formats represent publication points via manifests: while CCR's `ManifestState` records a flat set of manifest instances, `adoptedPublicationPoints` additionally preserves the parent-child traversal tree across publication points, and its set of manifest hashes mirrors CCR's `ManifestState` as a built-in self-consistency check for a single RP run. Together, CIR and CCR trace a continuous evidence chain from fetched publication points, through failed fetches and adopted publication points, to CCR manifest state and final VRPs.
 
 # CIR Specification {#sec-spec}
 
@@ -332,14 +330,14 @@ ContentInfo
     |  +-- digest               Digest
     |  +-- publicationPoints    SEQUENCE OF FetchedPublicationPoint
     +-- failedFetches           SEQUENCE OF FailedFetch
-    +-- validatedPublicationPoints ValidatedPublicationPoints
+    +-- adoptedPublicationPoints AdoptedPublicationPoints
        +-- digest               Digest
-       +-- publicationPoints    SEQUENCE OF ValidatedPublicationPoint
+       +-- publicationPoints    SEQUENCE OF AdoptedPublicationPoint
 ~~~
 
 In version `0` of this specification, `hashAlg` MUST be `id-sha256` (`2.16.840.1.101.3.4.2.1`) {{RFC4055}}. `producedAt` records the UTC timestamp at which the CIR record was generated. When a CCR record is generated for the same validation run, `ccrHash` SHOULD be present and MUST contain the digest of the complete DER-encoded CCR `ContentInfo` object.
 
-Neither `producedAt` nor `ccrHash` is included in the calculation of `fetchedPublicationPoints.digest` or `validatedPublicationPoints.digest`.
+Neither `producedAt` nor `ccrHash` is included in the calculation of `fetchedPublicationPoints.digest` or `adoptedPublicationPoints.digest`.
 
 ## Trust Anchors (`trustAnchors`) {#sec-trust-anchors}
 
@@ -348,7 +346,7 @@ Neither `producedAt` nor `ccrHash` is included in the calculation of `fetchedPub
 * `ski`: The 20-octet `SubjectKeyIdentifier` of the Trust Anchor public key, computed as the 160-bit SHA-1 hash of the value of the `subjectPublicKey` BIT STRING in accordance with Section 4.8.2 of {{RFC6487}}. This identifier is derivable directly from the configured TAL {{RFC8630}} or active Trust Anchor key {{RFC9691}} even when no TA certificate is obtained, is unaffected by local TAL file formatting, and aligns directly with CCR's `TrustAnchorState`.
 * `certificate`: An OPTIONAL `ObjectRef` identifying the TA certificate used as input during the validation run. If no TA certificate was available, this field MUST be omitted.
 
-Because TA certificates are not listed on any manifest, `trustAnchors` is included in the digest computations of both `fetchedPublicationPoints` and `validatedPublicationPoints`.
+Because TA certificates are not listed on any manifest, `trustAnchors` is included in the digest computations of both `fetchedPublicationPoints` and `adoptedPublicationPoints`.
 
 ## Fetched Publication Points (`fetchedPublicationPoints`) {#sec-spec-fetched}
 
@@ -397,25 +395,25 @@ If a candidate manifest satisfies multiple failure conditions simultaneously, im
 
 If an RP evaluates and rejects multiple candidate manifests for the same CA within a single run, such as an invalid candidate from RRDP followed by a distinct invalid candidate from an rsync fallback attempt, a separate `FailedFetch` entry MUST be recorded for each rejected candidate using the same `caCertificate`. When no failed fetches occur during a run, `failedFetches` MUST be encoded as an empty sequence.
 
-## Validated Publication Points (`validatedPublicationPoints`) {#sec-spec-validated}
+## Adopted Publication Points (`adoptedPublicationPoints`) {#sec-spec-adopted}
 
-`validatedPublicationPoints` contains a summary `digest` and `publicationPoints`, a list of `ValidatedPublicationPoint` entries recording every CA publication point adopted during certificate tree traversal together with its parent traversal link.
+`adoptedPublicationPoints` contains a summary `digest` and `publicationPoints`, a list of `AdoptedPublicationPoint` entries recording every CA publication point adopted during certificate tree traversal together with its parent traversal link.
 
 Both newly fetched manifests that passed publication-point checks and previously cached manifests adopted via fallback after a failed fetch MUST be included. Publication points that were not reached during certificate tree traversal, or that were abandoned with no usable fallback, MUST NOT be included.
 
-Each `ValidatedPublicationPoint` entry contains:
+Each `AdoptedPublicationPoint` entry contains:
 
 * `point`: The `PublicationPointRef` of the adopted manifest.
 * `parentManifestHash`: An OPTIONAL `Digest` recording the `manifestHash` of the parent publication point from which the RP traversed into `point`.
 
-For a root publication point reached directly from a Trust Anchor certificate in `trustAnchors`, `parentManifestHash` MUST be omitted. For every subordinate publication point, `parentManifestHash` MUST be present and MUST equal the `point.manifestHash` of the adopted parent publication point in `validatedPublicationPoints` whose subordinate CA certificate led to `point`. If multiple valid parent paths exist to the same publication point, the RP MUST record the parent publication point actually traversed during validation.
+For a root publication point reached directly from a Trust Anchor certificate in `trustAnchors`, `parentManifestHash` MUST be omitted. For every subordinate publication point, `parentManifestHash` MUST be present and MUST equal the `point.manifestHash` of the adopted parent publication point in `adoptedPublicationPoints` whose subordinate CA certificate led to `point`. If multiple valid parent paths exist to the same publication point, the RP MUST record the parent publication point actually traversed during validation.
 
 ## Digest Calculation {#sec-digests}
 
-Both `fetchedPublicationPoints.digest` and `validatedPublicationPoints.digest` are computed using the hash algorithm identified by `hashAlg`:
+Both `fetchedPublicationPoints.digest` and `adoptedPublicationPoints.digest` are computed using the hash algorithm identified by `hashAlg`:
 
 * `fetchedPublicationPoints.digest` MUST be computed over the concatenation of the complete DER encoding of `trustAnchors` and the complete DER encoding of `fetchedPublicationPoints.publicationPoints`, including any `problems` fields present on those entries.
-* `validatedPublicationPoints.digest` MUST be computed over the concatenation of the complete DER encoding of `trustAnchors` and the complete DER encoding of `validatedPublicationPoints.publicationPoints`, including any `parentManifestHash` fields present on those entries.
+* `adoptedPublicationPoints.digest` MUST be computed over the concatenation of the complete DER encoding of `trustAnchors` and the complete DER encoding of `adoptedPublicationPoints.publicationPoints`, including any `parentManifestHash` fields present on those entries.
 
 Both digests are deterministically recomputable from the contents of the CIR object itself.
 
@@ -424,7 +422,7 @@ Both digests are deterministically recomputable from the contents of the CIR obj
 To guarantee that identical input evidence yields identical digests and consistent encodings across independent implementations, producers MUST enforce the following rules:
 
 1. **Deterministic Ordering:** Repeating collections MUST NOT contain duplicate elements. Collections included in digest computations MUST be sorted in ascending unsigned byte order as follows, aligning with the ordering conventions of CCR {{I-D.ietf-sidrops-rpki-ccr}}:
-   * `fetchedPublicationPoints.publicationPoints` and `validatedPublicationPoints.publicationPoints` MUST be sorted by `point.manifestHash`, breaking ties by `point.manifestUri` in ASCII byte order and, for `validatedPublicationPoints`, then by `parentManifestHash`, with an omitted `parentManifestHash` ordered before a present value.
+   * `fetchedPublicationPoints.publicationPoints` and `adoptedPublicationPoints.publicationPoints` MUST be sorted by `point.manifestHash`, breaking ties by `point.manifestUri` in ASCII byte order and, for `adoptedPublicationPoints`, then by `parentManifestHash`, with an omitted `parentManifestHash` ordered before a present value.
    * `trustAnchors` MUST be sorted by `ski`, breaking ties by `certificate.hash` and `certificate.uri` if present.
    * `problems` within a `FetchedPublicationPoint` MUST be sorted by `uri` in ASCII byte order.
    * `failedFetches` is excluded from digest calculations and has no ordering requirement beyond element uniqueness.
@@ -437,16 +435,16 @@ To guarantee that identical input evidence yields identical digests and consiste
 
 ## Comparing CIR Records {#sec-comparing}
 
-To attribute an output discrepancy between two RPs, an analyst compares their corresponding CIR records by first checking `fetchedPublicationPoints.digest`, `failedFetches`, and `validatedPublicationPoints.digest`. Categories that match require no further inspection; categories that differ classify the discrepancy into one of four cases:
+To attribute an output discrepancy between two RPs, an analyst compares their corresponding CIR records by first checking `fetchedPublicationPoints.digest`, `failedFetches`, and `adoptedPublicationPoints.digest`. Categories that match require no further inspection; categories that differ classify the discrepancy into one of four cases:
 
 * **Observation Discrepancy (`fetchedPublicationPoints.digest` differs):** Compare the entries in `fetchedPublicationPoints` to find differing publication points and inspect `problems` to distinguish version skew from incomplete downloads. Next, investigate repository reachability, CDN synchronization, polling timing, and transport behavior.
 * **Selection Discrepancy (`fetchedPublicationPoints.digest` matches, `failedFetches` differs):** Both RPs held identical raw candidates but made different adoption or fallback choices. Compare `reason`, `failed`, and `fallback` for the differing CAs to identify divergence in manifest validation or cache retention rules.
-* **Upstream Validation Discrepancy (both above match, `validatedPublicationPoints.digest` differs):** An upstream CA certificate validated differently on the two RPs, causing its subordinate subtree to be traversed on one RP and skipped on the other, or a publication point was reached via a different parent path. Reconstruct the traversal trees using `parentManifestHash` to collapse omitted downstream subtrees and locate the root differing edge; its `parentManifestHash` directly identifies the adopted parent publication point in `validatedPublicationPoints` where subordinate CA certificate validation diverged, without retrieving raw manifests or certificates from an archive.
+* **Upstream Validation Discrepancy (both above match, `adoptedPublicationPoints.digest` differs):** An upstream CA certificate validated differently on the two RPs, causing its subordinate subtree to be traversed on one RP and skipped on the other, or a publication point was reached via a different parent path. Reconstruct the traversal trees using `parentManifestHash` to collapse omitted downstream subtrees and locate the root differing edge; its `parentManifestHash` directly identifies the adopted parent publication point in `adoptedPublicationPoints` where subordinate CA certificate validation diverged, without retrieving raw manifests or certificates from an archive.
 * **Object Validation Discrepancy (both digests and `failedFetches` match, CCR differs):** Both RPs delivered identical publication point inputs to object validation. Inspect validation reference timestamps, local override policies such as SLURM {{RFC8416}}, software versions, and signed object validation logic.
 
 When both `fetchedPublicationPoints` and `failedFetches` differ simultaneously, comparison SHOULD begin with `fetchedPublicationPoints`. Additional `FailedFetch` entries carrying reason `unavailable` typically follow directly from missing or stale synchronization state and therefore reflect an underlying observation discrepancy.
 
-In addition, for any single RP run, the set of `point.manifestHash` values in `validatedPublicationPoints` SHOULD match the set of manifest hashes recorded in the bound CCR's `ManifestState`. A mismatch within a single RP instance indicates an internal state-accounting or export defect in that RP.
+In addition, for any single RP run, the set of `point.manifestHash` values in `adoptedPublicationPoints` SHOULD match the set of manifest hashes recorded in the bound CCR's `ManifestState`. A mismatch within a single RP instance indicates an internal state-accounting or export defect in that RP.
 
 {{app-example}} illustrates this attribution workflow with a concrete manifest fallback scenario.
 
@@ -462,7 +460,7 @@ Operators and monitoring platforms comparing asynchronous RPs SHOULD pair record
 
 Because RP implementations already read candidate files and compute SHA-256 digests during routine repository synchronization and manifest verification, generating a CIR record requires only sorting cached references and serializing DER structures, without additional cryptographic signature operations.
 
-At current global RPKI scale of tens of thousands of publication points, an uncompressed CIR record occupies several megabytes and compresses substantially with general-purpose algorithms such as gzip or Zstandard. Because CIR is an optional diagnostic artifact, operators MAY either export CIR alongside every validation run using a rolling retention window such as 24 to 72 hours for post-incident forensics, or retain lightweight top-level digests (`producedAt`, `ccrHash`, `fetchedPublicationPoints.digest`, and `validatedPublicationPoints.digest`) routinely and archive full CIR payloads only when cross-RP CCR divergence or non-empty `failedFetches` events occur.
+At current global RPKI scale of tens of thousands of publication points, an uncompressed CIR record occupies several megabytes and compresses substantially with general-purpose algorithms such as gzip or Zstandard. Because CIR is an optional diagnostic artifact, operators MAY either export CIR alongside every validation run using a rolling retention window such as 24 to 72 hours for post-incident forensics, or retain lightweight top-level digests (`producedAt`, `ccrHash`, `fetchedPublicationPoints.digest`, and `adoptedPublicationPoints.digest`) routinely and archive full CIR payloads only when cross-RP CCR divergence or non-empty `failedFetches` events occur.
 
 # Security Considerations {#sec-security}
 
@@ -474,7 +472,7 @@ CIR is a read-only diagnostic export format. It does not modify RP validation lo
 
 ## Exposure of Fallback State and Implementation Fingerprints {#sec-sec-fingerprint}
 
-`failedFetches` and `validatedPublicationPoints` reveal the exact historical cached manifests on which an RP is currently relying, as well as the specific validation rules under which candidate manifests were rejected. Real-time public exposure of CIR records could allow an adversary to identify when a target operator's RP is pinned to stale cached data {{STALLORIS}} or to fingerprint its exact RP software version and policy strictness.
+`failedFetches` and `adoptedPublicationPoints` reveal the exact historical cached manifests on which an RP is currently relying, as well as the specific validation rules under which candidate manifests were rejected. Real-time public exposure of CIR records could allow an adversary to identify when a target operator's RP is pinned to stale cached data {{STALLORIS}} or to fingerprint its exact RP software version and policy strictness.
 
 ## Access Control and Transport Integrity {#sec-sec-access}
 
@@ -601,7 +599,7 @@ RpkiCanonicalInputRepresentation ::= SEQUENCE {
     trustAnchors                SEQUENCE OF TrustAnchorInput,
     fetchedPublicationPoints    FetchedPublicationPoints,
     failedFetches               FailedFetches,
-    validatedPublicationPoints  ValidatedPublicationPoints
+    adoptedPublicationPoints    AdoptedPublicationPoints
 }
 
 TrustAnchorInput ::= SEQUENCE {
@@ -647,14 +645,14 @@ FetchFailureReason ::= ENUMERATED {
     incomplete(3)
 }
 
-ValidatedPublicationPoints ::= SEQUENCE {
-    digest                    Digest,
-    publicationPoints         SEQUENCE OF ValidatedPublicationPoint
+AdoptedPublicationPoints ::= SEQUENCE {
+    digest                      Digest,
+    publicationPoints           SEQUENCE OF AdoptedPublicationPoint
 }
 
-ValidatedPublicationPoint ::= SEQUENCE {
-    point                     PublicationPointRef,
-    parentManifestHash    [0] Digest OPTIONAL
+AdoptedPublicationPoint ::= SEQUENCE {
+    point                       PublicationPointRef,
+    parentManifestHash      [0] Digest OPTIONAL
 }
 
 PublicationPointRef ::= SEQUENCE {
@@ -688,8 +686,8 @@ Consider a CA (`CA-X`) that changes its manifest filename while resetting the ma
 | `fetched` (`CA-X` entries) | `new.mft`, `old.mft` | `new.mft`, `old.mft` |
 | `fetched` digest | `H1` | `H1` (equal) |
 | `failedFetches` | Empty | `CA-X`: `invalid`, failed `new.mft`, fallback `old.mft` |
-| `validated` (`CA-X` entry) | `new.mft` | `old.mft` |
-| `validated` digest | `V1` | `V2` (not equal) |
+| `adopted` (`CA-X` entry) | `new.mft` | `old.mft` |
+| `adopted` digest | `A1` | `A2` (not equal) |
 {: #tab-example-fallback title="CIR Comparison Under a Manifest Fallback Discrepancy"}
 
 Comparing the two records immediately yields matching `fetchedPublicationPoints.digest` values (`H1`), ruling out network unreachability, RRDP mirror inconsistency, or truncated downloads. The difference in `failedFetches` classifies the discrepancy as a **Selection Discrepancy** and pinpoints `CA-X`, the `invalid` rejection of `new.mft`, and the fallback to `old.mft`, directing investigation straight to manifest filename and number handling rules.
@@ -702,7 +700,7 @@ By contrast, if `RP-2` had instead failed to retrieve `new.mft` due to a network
 
 This initial specification prioritizes a self-contained data model and straightforward comparison semantics. Feedback from the working group and RP implementers is sought on the following areas for potential refinement in future revisions:
 
-* **Compact and Differential Encoding:** Listing full publication point sets independently in `fetchedPublicationPoints`, `validatedPublicationPoints`, and an accompanying CCR keeps each category self-contained and simple to inspect, at the cost of repeating unchanged publication point references. Future revisions could introduce a shared manifest table or differential encoding relative to `validatedPublicationPoints` or CCR.
+* **Compact and Differential Encoding:** Listing full publication point sets independently in `fetchedPublicationPoints`, `adoptedPublicationPoints`, and an accompanying CCR keeps each category self-contained and simple to inspect, at the cost of repeating unchanged publication point references. Future revisions could introduce a shared manifest table or differential encoding relative to `adoptedPublicationPoints` or CCR.
 * **Raw Download View Garbage-Collection Boundaries:** RP implementations vary in when they purge unreferenced or orphaned files from local storage, which can affect untraversed `.mft` entries in `fetchedPublicationPoints`. Implementation experience will inform whether `fetchedPublicationPoints` should distinguish active repository candidates from unreferenced local remnants or specify filtering rules prior to export.
 * **Candidate TA Certificates During TAK Rollovers:** Using `ski` in `TrustAnchorInput` identifies the active Trust Anchor key without depending on local `.tal` file bytes. However, during an in-band Trust Anchor Key (TAK) rollover acceptance window {{RFC9691}}, an RP may concurrently fetch a candidate successor TA certificate while still validating with the predecessor TA certificate. Future revisions can evaluate whether observed candidate TA certificates should be recorded separately from the TA certificate used for validation.
 * **Transport-Layer Diagnostics:** Metadata such as the transport protocol used per repository, RRDP session and serial numbers, and transport-level fallback events are excluded from content digests because they do not represent data differences, but could be added in an optional diagnostic extension block.
