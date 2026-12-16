@@ -280,9 +280,9 @@ RPKI publication URIs do not reflect the certificate hierarchy, particularly whe
 
 Each of the three CIR categories is recorded completely and independently so readers do not need to derive one section from another. Conceptually, the categories satisfy the following set relationship:
 
-```
+~~~
 validated = fetched - untraversed - failed + fallback
-```
+~~~
 
 Untraversed publication points present in the raw download view arise from three sources:
 
@@ -319,7 +319,7 @@ Aligning with CCR {{I-D.ietf-sidrops-rpki-ccr}}, a serialized CIR object MUST be
 
 Like CCR, a CIR object uses bare `ContentInfo` framing for self-identification rather than CMS `SignedData`. The logical hierarchy is as follows:
 
-```
+~~~
 ContentInfo
  +-- contentType  id-ct-rpkiCanonicalInputRepresentation
  +-- content      RpkiCanonicalInputRepresentation
@@ -335,7 +335,7 @@ ContentInfo
     +-- validatedPublicationPoints ValidatedPublicationPoints
        +-- digest               Digest
        +-- publicationPoints    SEQUENCE OF ValidatedPublicationPoint
-```
+~~~
 
 In version `0` of this specification, `hashAlg` MUST be `id-sha256` (`2.16.840.1.101.3.4.2.1`) {{RFC4055}}. `producedAt` records the UTC timestamp at which the CIR record was generated. When a CCR record is generated for the same validation run, `ccrHash` SHOULD be present and MUST contain the digest of the complete DER-encoded CCR `ContentInfo` object.
 
@@ -569,7 +569,7 @@ IANA is requested to register the `.cir` file extension in the "RPKI Repository 
 
 This appendix is normative.
 
-```asn.1
+~~~ asn.1
 RPKI-CIR-2026
   { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
     pkcs-9(9) id-smime(16) id-mod(0) id-mod-rpkiCIR-2026(TBD) }
@@ -674,7 +674,8 @@ Digest ::= OCTET STRING (SIZE(32))
 URI ::= IA5String (SIZE(1..MAX))
 
 END
-```
+~~~
+{: sourcecode-markers="true"}
 
 # Worked Example: Manifest Renaming and Fallback {#app-example}
 
