@@ -120,36 +120,11 @@ Existing metadata and external archives cannot supply this evidence. In RRDP {{R
 
 This document defines the RPKI Canonical Input Representation (CIR) as an optional, standalone input-side counterpart to CCR. CIR does not modify RPKI publication, synchronization, or validation protocols; it provides a deterministic, DER-encoded diagnostic export format for attributing cross-RP discrepancies.
 
+CIR represents each CA publication point by its manifest's verbatim rsync URI and raw-byte digest. Because a manifest commits cryptographically to every issued file at that publication point, manifest-level representation provides **transport independence** across RRDP and rsync, **publication-point attribution granularity**, and **direct correspondence with CCR's `ManifestState`**. Trust Anchor certificates belong to no publication point and are recorded separately.
+
 {::boilerplate bcp14-tagged}
 
 This document uses the terminology of {{RFC6480}}, {{RFC9286}}, and {{I-D.ietf-sidrops-rpki-ccr}}. In addition, **raw download view** refers to the unverified local mapping from object URIs to raw bytes materialized after repository synchronization, prior to tree traversal or cryptographic verification; **previously cached objects** refers to the historically validated manifest and publication point files retained per CA for fallback upon a failed fetch (Section 6.6 of {{RFC9286}}), distinct from the final CCR cache state.
-
-# Conceptual Overview {#sec-overview}
-
-In each run, an RP executes three logical stages: **Observation** (materializing raw repository files locally), **Selection** (deciding per CA publication point whether to adopt newly fetched data, fall back to previously cached objects, or abandon the publication point), and **Validation** (verifying signatures, paths, and payload constraints over adopted objects). CIR captures three corresponding input categories alongside configured Trust Anchors:
-
-1. **Fetched Publication Points (`fetchedPublicationPoints`):** All candidate `.mft` files in the raw download view after synchronization, annotated with local file consistency problems against each manifest's `fileList`.
-2. **Failed Fetches (`failedFetches`):** Every traversed CA publication point experiencing a failed fetch (Section 6 of {{RFC9286}}), recording the CA certificate, standardized failure reason, any rejected candidate manifest, and any retained fallback manifest.
-3. **Adopted Publication Points (`adoptedPublicationPoints`):** Every traversed CA publication point whose manifest passed publication-point checks, or was retained via fallback, and was adopted as input for payload validation, together with its parent traversal link.
-
-CIR represents each CA publication point by its manifest's verbatim rsync URI and raw-byte digest. Because a manifest commits cryptographically to every issued file at that publication point, manifest-level representation provides **transport independence** across RRDP and rsync, **publication-point attribution granularity**, and **direct correspondence with CCR's `ManifestState`**. Trust Anchor certificates belong to no publication point and are recorded separately in `trustAnchors`.
-
-The three categories are recorded completely and independently and satisfy:
-
-~~~
-adopted = fetched - untraversed - failed + fallback
-~~~
-
-Untraversed entries in `fetchedPublicationPoints` result from upstream CA certificate validation failures, orphaned local remnants, or a parent CA falling back to an older manifest that omits a newly issued child CA. Under {{RFC9286}} all-or-nothing semantics, an individual non-CA signed object failing validation does not remove its publication point from `adoptedPublicationPoints` (object outcomes appear in CCR), whereas a subordinate CA certificate failing validation prevents traversal of its child publication point.
-
-`fetchedPublicationPoints` and `adoptedPublicationPoints` each carry a summary `digest` for fast comparison. Comparing two RPs' CIR records alongside their CCRs classifies output discrepancies into four cases:
-
-* **Observation (`fetchedPublicationPoints.digest` differs):** Compare `fetchedPublicationPoints` and `problems` to distinguish version skew from incomplete downloads.
-* **Selection (`fetchedPublicationPoints.digest` matches, `failedFetches` differs):** Both RPs held identical raw candidates but diverged in manifest checks or fallback choices; inspect `reason`, `failed`, and `fallback`.
-* **Upstream Validation (both above match, `adoptedPublicationPoints.digest` differs):** An upstream CA certificate validated differently or traversed via another parent path; reconstruct the traversal tree via `parentManifestHash` to pinpoint the diverging parent publication point without external archives.
-* **Object Validation (both digests and `failedFetches` match, CCR differs):** Both RPs delivered identical publication points to validation; inspect reference timestamps, local overrides such as SLURM {{RFC8416}}, or payload validation logic.
-
-Within a single RP run, the `point.manifestHash` set in `adoptedPublicationPoints` SHOULD match the manifest hashes in the bound CCR's `ManifestState` as a built-in self-consistency check.
 
 # The Canonical Input Representation (CIR) Content Type {#sec-content-type}
 
@@ -295,7 +270,7 @@ A `SEQUENCE OF TrustAnchorInput` containing one entry for each configured Trust 
 * `ski`: The 20-octet `SubjectKeyIdentifier` of the Trust Anchor public key, computed as the 160-bit SHA-1 hash of the `subjectPublicKey` BIT STRING value per Section 4.8.2 of {{RFC6487}}. This identifier is independent of local TAL file formatting and aligns with CCR's `TrustAnchorState`.
 * `certificate`: An OPTIONAL `ObjectRef` identifying the self-signed TA certificate used as input during the run. If no TA certificate was available, this field MUST be omitted.
 
-Because TA certificates are not listed on any manifest (whereas TAK signed objects are published on the TA's manifest and appear in normal publication point entries), `trustAnchors` is included in the digest calculations of both `fetchedPublicationPoints` and `adoptedPublicationPoints`.
+Because TA certificates are not listed on any manifest (whereas TAK signed objects are published on the TA's manifest and appear in normal publication point entries), `trustAnchors` is recorded as an independent input category and is excluded from the digest calculations of both `fetchedPublicationPoints` and `adoptedPublicationPoints`. Comparing `trustAnchors` between two RPs is a separate, direct comparison of the configured TA inputs.
 
 ## `fetchedPublicationPoints` {#sec-fetched}
 
@@ -316,7 +291,7 @@ To populate `problems`, the RP parses the CMS wrapper {{RFC6488}} and Manifest p
 
 Files not listed on any candidate manifest MUST NOT be recorded. When no consistency problems exist, `problems` MUST be omitted.
 
-`fetchedPublicationPoints.digest` MUST be computed using `hashAlg` over the concatenation of the complete DER encoding of `trustAnchors` and the complete DER encoding of `fetchedPublicationPoints.publicationPoints` (including any `problems` fields).
+`fetchedPublicationPoints.digest` MUST be computed using `hashAlg` over the complete DER encoding of `fetchedPublicationPoints.publicationPoints` (including any `problems` fields).
 
 ## `failedFetches` {#sec-failed}
 
@@ -355,7 +330,7 @@ Each `AdoptedPublicationPoint` contains:
 
 For a root publication point reached directly from a Trust Anchor certificate in `trustAnchors`, `parentManifestHash` MUST be omitted. For every subordinate publication point, `parentManifestHash` MUST be present and MUST equal the `point.manifestHash` of the adopted parent entry in `adoptedPublicationPoints` whose subordinate CA certificate led to `point` (if multiple valid parent paths exist, record the parent actually traversed).
 
-`adoptedPublicationPoints.digest` MUST be computed using `hashAlg` over the concatenation of the complete DER encoding of `trustAnchors` and the complete DER encoding of `adoptedPublicationPoints.publicationPoints` (including `parentManifestHash`).
+`adoptedPublicationPoints.digest` MUST be computed using `hashAlg` over the complete DER encoding of `adoptedPublicationPoints.publicationPoints` (including `parentManifestHash`).
 
 ## Reference Types and Canonicalization Rules {#sec-canonical}
 
