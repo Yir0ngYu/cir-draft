@@ -73,7 +73,6 @@ informative:
   RFC6811:
   RFC6838:
   RFC8182:
-  RFC8210:
   RFC8416:
   RFC8630:
   RFC9691:
@@ -94,15 +93,6 @@ informative:
     seriesinfo:
       NDSS: "Symposium 2024"
       DOI: "10.14722/ndss.2024.241093"
-  CURE-BLOG:
-    title: "Crashing the party - vulnerabilities in RPKI relying party software"
-    target: "https://blog.apnic.net/2024/03/01/crashing-the-party-vulnerabilities-in-rpki-rp-software/"
-    author:
-      - ins: N. Vogel
-        name: Niklas Vogel
-    date: "2024-03-01"
-    seriesinfo:
-      APNIC: "Blog"
   FAULT-DRAFTS:
     title: "The Fault in Our Drafts: Vulnerabilities in RPKI Specification and Software"
     author:
@@ -114,458 +104,40 @@ informative:
     date: "2026"
     seriesinfo:
       IEEE: "Symposium on Security and Privacy"
-  RIPE-2020:
-    title: "Lessons Learned on Improving RPKI"
-    target: "https://labs.ripe.net/author/nathalie_nathalie/lessons-learned-on-improving-rpki/"
-    author:
-      - org: RIPE NCC
-    date: "2020-05"
-    seriesinfo:
-      RIPE: "Labs"
-  RIPE-2021:
-    title: "RPKI Outage Post-Mortem"
-    target: "https://www.ripe.net/ripe/mail/archives/routing-wg/2021-January/004219.html"
-    author:
-      - org: RIPE NCC
-    date: "2021-01-08"
-    seriesinfo:
-      RIPE: "Routing Working Group Mailing List"
-  RIPE-ARCHIVE:
-    title: "RPKI Repository Archive Dataset Description"
-    target: "https://github.com/RIPE-NCC/internet-dataset-descriptions/blob/main/rpki-repo-archive.md"
-    author:
-      - org: RIPE NCC
-  RPKIVIEWS-RRDP:
-    title: "Introducing the RPKIViews Raw RRDP Archive"
-    author:
-      - ins: J. Snijders
-        name: Job Snijders
-    date: "2026-04"
-    seriesinfo:
-      IETF: "SIDROPS Mailing List"
-  STALLORIS:
-    title: "Stalloris: RPKI Downgrade Attack"
-    author:
-      - ins: T. Hlavacek
-      - ins: P. Jeitner
-      - ins: D. Mirdita
-      - ins: H. Shulman
-      - ins: M. Waidner
-    date: "2022-08"
-    seriesinfo:
-      USENIX: "31st USENIX Security Symposium, pp. 4455-4471"
 ---
 
 --- abstract
 
-Independently implemented and operated Resource Public Key Infrastructure (RPKI) Relying Parties (RPs) frequently derive different validated outputs from the global RPKI repository system. While the Canonical Cache Representation (CCR) enables direct comparison of RP validation outputs to detect discrepancies, output comparison alone cannot determine where a discrepancy arose. Because rejected and failed candidate objects are discarded prior to output generation, an output representation preserves no record of whether two RPs observed different repository data, made different fallback selections from identical data, or validated identical inputs differently.
-
-This document specifies the RPKI Canonical Input Representation (CIR), an optional, Distinguished Encoding Rules (DER) encoded diagnostic format encapsulated in a Cryptographic Message Syntax (CMS) `ContentInfo` container that complements CCR on the input side. Representing each publication point by its manifest, a CIR record captures three categories of evidence for a single RP validation run: the publication points present in the RP's raw download view, the publication points where a failed fetch occurred together with the resulting fallback decision, and the publication points adopted for object validation. Used alongside the CCR from the same run, CIR provides an interoperable evidence chain for locating RPKI discrepancies across implementations without modifying existing publication, synchronization, or validation protocols.
+This document specifies a Canonical Input Representation (CIR) content type for use with the Resource Public Key Infrastructure (RPKI). CIR is an optional, Distinguished Encoding Rules (DER) encoded diagnostic format encapsulated in a Cryptographic Message Syntax (CMS) `ContentInfo` container that complements the Canonical Cache Representation (CCR) on the input side of Relying Party (RP) processing. Representing each Certification Authority (CA) publication point by its manifest, a CIR record captures candidate publication points in the raw download view, failed fetches and fallback selections, and publication points adopted for object validation, enabling interoperable discrepancy attribution across RPs without modifying existing RPKI protocols.
 
 --- middle
 
 # Introduction {#sec-intro}
 
-## Operational Context and Output Discrepancies {#sec-context}
+Independently implemented Resource Public Key Infrastructure (RPKI) {{RFC6480}} Relying Parties (RPs) regularly produce divergent validation outputs from the global RPKI repository system {{CURE}} {{FAULT-DRAFTS}}, causing inconsistent BGP origin validation decisions {{RFC6811}}. While the Canonical Cache Representation (CCR) {{I-D.ietf-sidrops-rpki-ccr}} standardizes RP validation outputs so discrepancies are straightforward to detect, output comparison alone cannot locate where divergence arose: candidate objects that fail checks or trigger fallback are discarded before output generation, erasing whether two RPs observed different repository bytes, made different fallback choices from identical data, or validated identical inputs differently.
 
-Multiple independent Resource Public Key Infrastructure (RPKI) {{RFC6480}} Relying Party (RP) implementations are in production use across the Internet, and operators often run more than one implementation for resilience.
+Existing metadata and external archives cannot supply this evidence. In RRDP {{RFC8182}}, session identifiers and serial numbers are not content-addressed and have corresponded to different object contents {{RFC9697}}, while rsync provides no version identifiers. Cache fallback (Section 6.6 of {{RFC9286}}) further masks distinct root causes—such as a network failure versus a manifest rule rejection {{RFC9981}}—behind identical retained objects, and public archives reflect only an external collector's vantage point rather than the bytes held by a specific RP run.
 
-In practice, distinct RP implementations operating against the global RPKI repository system regularly produce divergent validation outputs. Measurements of four major RP implementations running side by side have shown differences of more than 7,000 Validated ROA Payloads (VRPs) across over 8,000 IP prefixes {{CURE}} {{CURE-BLOG}}, along with dozens of undocumented behavioral differences {{FAULT-DRAFTS}}. Post-mortem analyses of production incidents {{RIPE-2020}} {{RIPE-2021}} confirm that such divergence directly causes routing inconsistency, where a route announcement is accepted as RPKI-valid by one router while rejected as RPKI-invalid by another router {{RFC6811}} within the same network or in an adjacent network.
+This document defines the RPKI Canonical Input Representation (CIR) as an optional, standalone input-side counterpart to CCR. CIR does not modify RPKI publication, synchronization, or validation protocols; it provides a deterministic, DER-encoded diagnostic export format for attributing cross-RP discrepancies.
 
-## The Attribution Problem {#sec-problem}
-
-In each validation run, an RP derives routing validation outputs from global repositories through three logical stages:
-
-* **Observation:** Synchronizing and materializing raw repository objects locally.
-* **Selection:** Evaluating candidate publication points and deciding whether to adopt newly fetched data, fall back to previously cached objects, or abandon a publication point.
-* **Validation:** Verifying signatures, certificate paths, and payload constraints over the adopted objects to produce final outputs.
-
-When two RPs produce different outputs, operators and implementers must first determine whether the RPs observed different repository data, made different selection decisions from the same data, or produced different validation results from identical inputs.
-
-The Canonical Cache Representation (CCR) {{I-D.ietf-sidrops-rpki-ccr}} standardizes the representation of RP validation outputs, making output discrepancies straightforward to detect. However, detecting a difference does not locate its cause. Because candidate objects that fail checks or trigger fallback are silently discarded during processing, the output state erases the fault context. Without input-side evidence, every discrepancy looks like a validator bug, forcing operators and developers to inspect incompatible, implementation-specific logs and trace code paths that may in fact be operating correctly {{CURE}} {{FAULT-DRAFTS}}.
-
-## Limitations of Existing Information {#sec-limitations}
-
-Existing protocol metadata and external monitoring archives cannot supply this missing evidence. The global RPKI has no atomic snapshot; during a single validation run, an RP contacts hundreds of repositories incrementally and routinely retains previously cached data when errors occur.
-
-First, repository transport identifiers do not reliably identify data content. In the RPKI Repository Delta Protocol (RRDP) {{RFC8182}}, session identifiers and serial numbers are not content-addressed; operational incidents have been documented in which identical RRDP session and serial values corresponded to different object contents {{RFC9697}}. The rsync transport provides no version identifiers at all.
-
-Second, cache fallback masks distinct root causes behind identical outputs. Suppose one RP fails to retrieve a new manifest over the network, while another retrieves it, rejects it under manifest number or filename rules {{RFC9981}}, and falls back to an older manifest. Both RPs end up using the exact same cached objects, yet the root causes and fixes are completely different.
-
-Third, public RPKI historical archives {{RIPE-ARCHIVE}} {{RPKIVIEWS-RRDP}} record only what an external collector observed at its own vantage point and polling schedule. They cannot prove which bytes a specific RP instance actually held or selected during a given run.
-
-## Scope and Goals of CIR {#sec-goals}
-
-Investigating discrepancies across implementations involves network operators, RP software maintainers, Certification Authorities (CAs), repository operators, and measurement platforms. Proprietary debug logs cannot support automated comparison across these boundaries. Interoperable attribution requires prior agreement on canonical semantics and encoding rules, including hashing raw held bytes rather than re-encoded structures, preserving URIs verbatim, enforcing deterministic set ordering, and encoding empty sets uniformly so that implementation conventions do not generate false mismatches.
-
-This document defines the Canonical Input Representation (CIR) to supply the input-side counterpart to CCR. CIR does not alter RPKI publication, repository synchronization, or certificate and object validation procedures. It defines an optional, self-contained DER-encoded export format that enables deterministic comparison of what an RP observed, where fetch failures and fallbacks occurred, and which publication points entered validation.
-
-# Requirements Language and Terminology {#sec-terminology}
+CIR represents each CA publication point by its manifest's verbatim rsync URI and raw-byte digest. Because a manifest commits cryptographically to every issued file at that publication point, manifest-level representation provides **transport independence** across RRDP and rsync, **publication-point attribution granularity**, and **direct correspondence with CCR's `ManifestState`**. Trust Anchor certificates belong to no publication point and are recorded separately.
 
 {::boilerplate bcp14-tagged}
 
-This document uses the terminology of {{RFC6480}}, {{RFC9286}}, and {{I-D.ietf-sidrops-rpki-ccr}}. In addition, the following terms apply:
+This document uses the terminology of {{RFC6480}}, {{RFC9286}}, and {{I-D.ietf-sidrops-rpki-ccr}}. In addition, **raw download view** refers to the unverified local mapping from object URIs to raw bytes materialized after repository synchronization, prior to tree traversal or cryptographic verification; **previously cached objects** refers to the historically validated manifest and publication point files retained per CA for fallback upon a failed fetch (Section 6.6 of {{RFC9286}}), distinct from the final CCR cache state.
 
-* **Publication Point:** The repository location holding the set of RPKI signed objects, certificates, and Certificate Revocation Lists (CRLs) published by a single CA instance and enumerated by that CA's manifest {{RFC9286}}.
-* **Raw Download View:** The logical mapping from object URIs to raw bytes held locally by an RP upon completion of repository synchronization, prior to certificate tree traversal or cryptographic verification.
-* **Previously Cached Objects:** The historically validated manifest and associated publication point objects retained per CA by an RP for fallback use upon a failed fetch as specified in Section 6.6 of {{RFC9286}}. This term is distinct from the final validated cache state represented by CCR at the end of a validation run.
-* **Failed Fetch:** An unsuccessful attempt to acquire a complete, valid, and current set of publication point objects as defined in Section 6 of {{RFC9286}}.
+# The Canonical Input Representation (CIR) Content Type {#sec-content-type}
 
-# Conceptual Model {#sec-model}
-
-## Three Categories of Input Evidence {#sec-categories}
-
-A CIR record captures three categories of input evidence for a single validation run, aligned with the boundaries between observation, selection, and validation:
-
-1. **Fetched Publication Points (`fetchedPublicationPoints`):** All candidate publication points present in the RP's raw download view after synchronization.
-2. **Failed Fetches (`failedFetches`):** Every traversed CA publication point where the RP could not adopt current repository data, recording the failure reason, any rejected candidate manifest, and any fallback manifest selected from previously cached objects.
-3. **Adopted Publication Points (`adoptedPublicationPoints`):** Every traversed CA publication point whose manifest passed publication-point checks, or was retained via fallback from previously cached objects, and was adopted as input for payload object validation.
-
-Because `fetchedPublicationPoints` and `adoptedPublicationPoints` typically contain tens of thousands of entries, each carries a digest for fast comparison: when digests match, the entire category can be skipped; when digests differ, the underlying sets are compared to isolate differing publication points. Under normal operating conditions, `failedFetches` contains few or no entries and is compared directly entry by entry without a separate digest.
-
-## Representing Publication Points by Manifests {#sec-manifest-unit}
-
-CIR uses the publication point as its unit of representation. In the RPKI, each CA publication point contains a manifest that enumerates the filename and cryptographic hash of every issued file at that publication point, including the CRL, Route Origin Authorizations (ROAs), Autonomous System Provider Authorizations (ASPAs), and subordinate CA certificates. A manifest's rsync URI identifies the publication point, and the cryptographic hash of the manifest's raw bytes commits to the entire publication point's contents. CIR therefore represents each publication point by a reference to its manifest.
-
-Under steady-state operation, a publication point corresponds to a single manifest reference. When multiple candidate manifests exist simultaneously at the same publication point, such as during a manifest filename transition or across multiple materializations within one run, each candidate manifest is recorded as a distinct entry. Trust Anchors, configured via Trust Anchor Locators (TALs) {{RFC8630}} or updated via Trust Anchor Key (TAK) rollovers {{RFC9691}}, together with their self-signed Trust Anchor (TA) certificates, do not belong to any publication point and are recorded separately by public key identifier and certificate reference. By contrast, TAK signed objects themselves are published at the TA's own publication point and listed on the TA's manifest, and are therefore covered by normal publication point entries.
-
-Representing publication points by manifests provides three architectural properties:
-
-* **Transport Independence:** Objects distributed via RRDP carry rsync URIs in RPKI certificates and manifests. Whether an RP retrieves data via RRDP snapshots, RRDP deltas, or rsync, two RPs holding the same manifest and consistent underlying files produce identical CIR entries.
-* **Publication-Point Attribution Granularity:** Because all three categories reference publication points uniformly, set differences between two CIR records directly identify the specific publication points and processing stage where divergence occurred.
-* **Correspondence with CCR:** CCR summarizes a validated cache using a set of manifest instances. Using manifest hashes in CIR allows direct entry-by-entry correlation between CIR and CCR.
-
-## Logical Data Layers in an RP {#sec-layers}
-
-The three CIR categories correspond to three logical data layers in RP processing:
-
-* **Raw Download View:** The unverified files materialized from repositories. When synchronization with a repository fails during a run, this view typically retains the files materialized during a prior run.
-* **Fallback Cache:** The CA-scoped store of previously cached objects verified in earlier runs and consulted only when a failed fetch occurs.
-* **Adopted Input Baseline:** The set of manifests selected across all traversed CAs during the current run, drawn either from newly fetched data or from the fallback cache.
-
-Many RP implementations already maintain a separation between unverified synchronized data and verified state, allowing CIR generation with minimal architectural overhead. However, CIR defines a logical export model and does not mandate a specific internal storage layout.
-
-## Fetched Publication Points and File Consistency {#sec-model-fetched}
-
-`fetchedPublicationPoints` records whether two RPs observed the same candidate publication points after synchronization. Generation scans `.mft` objects in the raw download view without performing signature verification or certificate tree traversal. Every candidate manifest in the raw download view is listed, regardless of whether it is subsequently adopted, rejected, or never reached during traversal. Transport protocol selection, RRDP session and serial numbers, and synchronization error codes are excluded.
-
-Comparing manifest hashes alone is insufficient to establish identical observation. One RP might hold an intact manifest alongside a truncated or missing ROA file, whereas another RP holds both the identical manifest and the complete ROA file. If only manifest hashes were recorded, both RPs would appear to have observed identical data, and the first RP's subsequent fallback would be misattributed to a selection rule difference. Each entry in `fetchedPublicationPoints` therefore carries an optional list of file consistency problems identifying files listed in the manifest that are missing from the raw download view or whose held byte hashes do not match the manifest file list. Detecting these problems requires only parsing the manifest file list and hashing local files, without cryptographic verification.
-
-## Failed Fetches and Fallback Decisions {#sec-model-failed}
-
-Section 6 of {{RFC9286}} defines a fetch as an operation to acquire the complete set of files at the publication point indicated by the `id-ad-rpkiManifest` Subject Information Access (SIA) pointer of a CA certificate. Under Sections 6.2 through 6.6 of {{RFC9286}}, a failed fetch occurs for a traversed CA instance whenever any of the following conditions holds:
-
-* No manifest is available, or the candidate manifest fails structural, signature, End-Entity (EE) certificate, sequence number, or filename validation checks;
-* The candidate manifest's EE certificate is revoked on the applicable CRL, or the CRL issued by that CA is omitted from the manifest;
-* The candidate manifest is outside its validity interval; or
-* One or more files listed on the candidate manifest are missing locally or fail hash comparison against the manifest.
-
-Upon a failed fetch, Section 6.6 of {{RFC9286}} specifies that the RP should continue to use previously cached objects for that CA instance until they expire or are replaced by a subsequent successful fetch.
-
-`failedFetches` records one entry per failed candidate evaluation on a traversed CA, capturing the CA certificate reference, one of four standardized failure reasons (`unavailable`, `invalid`, `stale`, or `incomplete`), the failed candidate manifest if present, and the fallback manifest if retained.
-
-Together, `fetchedPublicationPoints` and `failedFetches` separate data availability from validation policy. When repository synchronization fails and the raw download view retains a prior manifest, that prior manifest still appears in `fetchedPublicationPoints`, while `failedFetches` records an entry with reason `unavailable` and the retained manifest as `fallback`. This explicitly distinguishes an RP that never obtained new repository data (`unavailable`) from an RP that obtained new data and rejected it (`invalid`, `stale`, or `incomplete`).
-
-## Adopted Publication Points {#sec-model-adopted}
-
-`adoptedPublicationPoints` records the manifest ultimately adopted for every CA publication point reached during certificate tree traversal, whether newly fetched or retained via fallback. Publication points that were not traversed, as well as publication points abandoned because a failed fetch occurred with no usable fallback, are excluded.
-
-Under the all-or-nothing publication point semantics of {{RFC9286}}, adopting a manifest implies adopting every file listed on it; individual payload objects therefore need not be enumerated in CIR. Once a manifest is adopted, the validation failure of an individual non-CA signed object listed on that manifest does not remove the publication point from `adoptedPublicationPoints`; object-level outcomes are captured in CCR. Conversely, if a subordinate CA certificate listed on an adopted manifest fails validation, the child publication point designated by that subordinate CA certificate is not traversed and consequently does not appear in `adoptedPublicationPoints`.
-
-RPKI publication URIs do not reflect the certificate hierarchy, particularly when delegated CAs host repositories under independent domains. Each entry in `adoptedPublicationPoints` therefore also records the manifest hash of the parent publication point from which the RP traversed into it, omitting this link only for root publication points directly under a Trust Anchor certificate. Recording parent linkage captures the RP's actual publication-point traversal tree directly in CIR, enabling tools to collapse omitted downstream subtrees and locate a diverging parent-child edge without retrieving raw manifests or certificates from an archive.
-
-## Relationship Among Categories and Interaction with CCR {#sec-ccr-rel}
-
-Each of the three CIR categories is recorded completely and independently so readers do not need to derive one section from another. Conceptually, the categories satisfy the following set relationship:
-
-~~~
-adopted = fetched - untraversed - failed + fallback
-~~~
-
-Untraversed publication points present in the raw download view arise from three sources:
-
-1. An upstream CA certificate failed validation, preventing traversal of its entire subordinate subtree.
-2. An orphaned publication point remains in local storage after no valid parent certificate references it.
-3. A parent CA experienced a failed fetch and fell back to an older manifest; in accordance with Section 6.6 of {{RFC9286}}, newly issued subordinate CAs appearing only in the rejected newer manifest are not traversed until a subsequent fetch succeeds.
-
-CIR is specified as a standalone companion specification to CCR {{I-D.ietf-sidrops-rpki-ccr}} rather than an extension to CCR for two reasons:
-
-* **Distinct Semantics:** CCR represents post-validation cache state; two RPs that derive identical validated outputs produce identical CCRs. CIR captures pre-validation observation and selection evidence, which can differ substantially even when two RPs produce identical CCRs.
-* **Decoupled Export:** CCR is suited to lightweight routine state monitoring and router-cache auditing, whereas CIR retains unverified candidates and diagnostic failure records. Separating the specifications allows operators to configure CIR export frequency and retention independently.
-
-At the data level, CIR can optionally record the hash of the CCR file from the same validation run in `ccrHash`, allowing tools to confirm that both files come from the same run without requiring any changes to CCR. Both formats represent publication points via manifests: while CCR's `ManifestState` records a flat set of manifest instances, `adoptedPublicationPoints` additionally preserves the parent-child traversal tree across publication points, and its set of manifest hashes mirrors CCR's `ManifestState` as a built-in self-consistency check for a single RP run. Together, CIR and CCR trace a continuous evidence chain from fetched publication points, through failed fetches and adopted publication points, to CCR manifest state and final VRPs.
-
-# CIR Specification {#sec-spec}
-
-This section specifies the Abstract Syntax Notation One (ASN.1) {{ITU.X680}} structures, Distinguished Encoding Rules (DER) {{ITU.X690}} serialization, field semantics, digest inputs, and canonicalization rules of a CIR object. {{app-asn1}} provides the normative ASN.1 module.
-
-## Basic Reference Types {#sec-refs}
-
-CIR defines two elementary object reference structures:
-
-* **`PublicationPointRef`:** Consists of `manifestUri` and `manifestHash`. `manifestUri` is the verbatim rsync publication URI of the manifest identifying the publication point, and `manifestHash` is the digest of the manifest's raw DER bytes.
-* **`ObjectRef`:** Consists of `uri` and `hash`, used exclusively to reference TA certificates in `trustAnchors` and issuing CA certificates in `failedFetches`.
-
-Two references with identical URIs but different hashes MUST be treated as distinct entries.
-
-## CMS Encapsulation and Top-Level Structure {#sec-framing}
-
-Aligning with CCR {{I-D.ietf-sidrops-rpki-ccr}}, a serialized CIR object MUST be encapsulated in a DER-encoded Cryptographic Message Syntax (CMS) `ContentInfo` structure {{RFC5652}} {{RFC6268}} as follows:
+Aligning with CCR {{I-D.ietf-sidrops-rpki-ccr}}, a serialized CIR object MUST be encapsulated in a Distinguished Encoding Rules (DER) {{ITU.X690}} encoded Cryptographic Message Syntax (CMS) `ContentInfo` structure {{RFC5652}} {{RFC6268}}:
 
 * `contentType` MUST be `id-ct-rpkiCanonicalInputRepresentation` (`1.2.840.113549.1.9.16.1.TBD`).
-* `content` MUST carry the `RpkiCanonicalInputRepresentation` value.
+* `content` MUST carry the DER-encoded `RpkiCanonicalInputRepresentation` value.
 
-Like CCR, a CIR object uses bare `ContentInfo` framing for self-identification rather than CMS `SignedData`. The logical hierarchy is as follows:
+Like CCR, CIR uses bare `ContentInfo` framing for self-identification rather than CMS `SignedData`.
 
-~~~
-ContentInfo
- +-- contentType  id-ct-rpkiCanonicalInputRepresentation
- +-- content      RpkiCanonicalInputRepresentation
-    +-- version                 INTEGER (DEFAULT 0)
-    +-- hashAlg                 OBJECT IDENTIFIER
-    +-- producedAt              GeneralizedTime
-    +-- ccrHash                 Digest (OPTIONAL)
-    +-- trustAnchors            SEQUENCE OF TrustAnchorInput
-    +-- fetchedPublicationPoints FetchedPublicationPoints
-    |  +-- digest               Digest
-    |  +-- publicationPoints    SEQUENCE OF FetchedPublicationPoint
-    +-- failedFetches           SEQUENCE OF FailedFetch
-    +-- adoptedPublicationPoints AdoptedPublicationPoints
-       +-- digest               Digest
-       +-- publicationPoints    SEQUENCE OF AdoptedPublicationPoint
-~~~
+# The Canonical Input Representation Content {#sec-content}
 
-In version `0` of this specification, `hashAlg` MUST be `id-sha256` (`2.16.840.1.101.3.4.2.1`) {{RFC4055}}. `producedAt` records the UTC timestamp at which the CIR record was generated. When a CCR record is generated for the same validation run, `ccrHash` SHOULD be present and MUST contain the digest of the complete DER-encoded CCR `ContentInfo` object.
-
-Neither `producedAt` nor `ccrHash` is included in the calculation of `fetchedPublicationPoints.digest` or `adoptedPublicationPoints.digest`.
-
-## Trust Anchors (`trustAnchors`) {#sec-trust-anchors}
-
-`trustAnchors` contains one `TrustAnchorInput` entry for each configured Trust Anchor:
-
-* `ski`: The 20-octet `SubjectKeyIdentifier` of the Trust Anchor public key, computed as the 160-bit SHA-1 hash of the value of the `subjectPublicKey` BIT STRING in accordance with Section 4.8.2 of {{RFC6487}}. This identifier is derivable directly from the configured TAL {{RFC8630}} or active Trust Anchor key {{RFC9691}} even when no TA certificate is obtained, is unaffected by local TAL file formatting, and aligns directly with CCR's `TrustAnchorState`.
-* `certificate`: An OPTIONAL `ObjectRef` identifying the TA certificate used as input during the validation run. If no TA certificate was available, this field MUST be omitted.
-
-Because TA certificates are not listed on any manifest, `trustAnchors` is included in the digest computations of both `fetchedPublicationPoints` and `adoptedPublicationPoints`.
-
-## Fetched Publication Points (`fetchedPublicationPoints`) {#sec-spec-fetched}
-
-`fetchedPublicationPoints` contains a summary `digest` and `publicationPoints`, a list of `FetchedPublicationPoint` entries covering every candidate manifest present in the RP's raw download view upon completion of synchronization.
-
-Implementations MUST identify candidate manifests in the raw download view by the `.mft` filename suffix without performing cryptographic signature verification or certificate tree traversal. Corrupted or unparseable `.mft` files MUST still be included using the digest of their raw held bytes. If a repository is materialized more than once during a single run, every manifest evaluated as a candidate during the run MUST be listed.
-
-Each `FetchedPublicationPoint` entry contains:
-
-* `point`: The `PublicationPointRef` of the candidate manifest.
-* `problems`: An OPTIONAL list of `FileProblem` entries recording local file inconsistencies relative to the manifest's `fileList`.
-
-To populate `problems`, the RP parses the CMS wrapper {{RFC6488}} and Manifest payload {{RFC9286}} of the candidate manifest without verifying signatures, and compares each entry in `fileList` against the raw download view:
-
-* If a listed file is absent from the raw download view, a `FileProblem` entry MUST be recorded with `uri` set to the file's full rsync URI, `kind` set to `missing(0)`, and `heldHash` omitted.
-* If a listed file is present in the raw download view but the digest of its raw bytes differs from the hash recorded in the manifest, a `FileProblem` entry MUST be recorded with `uri` set to the file's full rsync URI, `kind` set to `hashMismatch(1)`, and `heldHash` set to the digest of the locally held raw bytes.
-* If the candidate manifest itself cannot be parsed sufficiently to extract its `fileList`, a single `FileProblem` entry MUST be recorded with `uri` set to the manifest's own `manifestUri`, `kind` set to `unparseable(2)`, and `heldHash` omitted.
-
-Files present in the raw download view that are not listed on any candidate manifest are ignored by validation under {{RFC9286}} and MUST NOT be recorded in `problems`. When a candidate manifest has no consistency problems, the `problems` field MUST be omitted.
-
-## Failed Fetches (`failedFetches`) {#sec-spec-failed}
-
-`failedFetches` records a `FailedFetch` entry for each traversed CA publication point that experienced a failed fetch under Section 6.6 of {{RFC9286}}. Each entry contains:
-
-* `caCertificate`: The `ObjectRef` of the CA certificate whose publication point experienced the failed fetch.
-* `reason`: A `FetchFailureReason` value classifying the failure:
-  * `unavailable(0)`: No new candidate manifest could be obtained or read for this run, including cases where repository synchronization failed and the raw download view retained prior state.
-  * `invalid(1)`: A candidate manifest was obtained but failed structural, CMS, signature, EE certificate, CRL revocation, manifest number, or filename validation checks.
-  * `stale(2)`: The candidate manifest passed structural and cryptographic validation checks, but the validation time is before `thisUpdate` or after `nextUpdate`.
-  * `incomplete(3)`: The candidate manifest was valid and current, but one or more files listed on it were missing or failed hash verification, or the CA's applicable CRL was omitted from the manifest.
-* `failed`: An OPTIONAL `PublicationPointRef` identifying the rejected candidate manifest.
-* `fallback`: An OPTIONAL `PublicationPointRef` identifying the previously cached manifest adopted in place of current data.
-
-If a candidate manifest satisfies multiple failure conditions simultaneously, implementations MUST assign `reason` according to the strict precedence order `unavailable`, `invalid`, `stale`, `incomplete`, selecting the earliest applicable value.
-
-{{tab-failed-fetch}} summarizes how `reason`, `failed`, and `fallback` in a `FailedFetch` entry are populated across operational cases for a traversed CA.
-
-| Case | `reason` | `failed` | `fallback` |
-|---|---|---|---|
-| Sync failed, old used | `unavailable` | Omitted | Old manifest |
-| New rejected, fallback | `invalid`, `stale`, or `incomplete` | New manifest | Old manifest |
-| New rejected, no cache | `invalid`, `stale`, or `incomplete` | New manifest | Omitted |
-| None fetched, no cache | `unavailable` | Omitted | Omitted |
-| New manifest adopted | *(No entry)* | -- | -- |
-{: #tab-failed-fetch title="Populating FailedFetch Fields"}
-
-If an RP evaluates and rejects multiple candidate manifests for the same CA within a single run, such as an invalid candidate from RRDP followed by a distinct invalid candidate from an rsync fallback attempt, a separate `FailedFetch` entry MUST be recorded for each rejected candidate using the same `caCertificate`. When no failed fetches occur during a run, `failedFetches` MUST be encoded as an empty sequence.
-
-## Adopted Publication Points (`adoptedPublicationPoints`) {#sec-spec-adopted}
-
-`adoptedPublicationPoints` contains a summary `digest` and `publicationPoints`, a list of `AdoptedPublicationPoint` entries recording every CA publication point adopted during certificate tree traversal together with its parent traversal link.
-
-Both newly fetched manifests that passed publication-point checks and previously cached manifests adopted via fallback after a failed fetch MUST be included. Publication points that were not reached during certificate tree traversal, or that were abandoned with no usable fallback, MUST NOT be included.
-
-Each `AdoptedPublicationPoint` entry contains:
-
-* `point`: The `PublicationPointRef` of the adopted manifest.
-* `parentManifestHash`: An OPTIONAL `Digest` recording the `manifestHash` of the parent publication point from which the RP traversed into `point`.
-
-For a root publication point reached directly from a Trust Anchor certificate in `trustAnchors`, `parentManifestHash` MUST be omitted. For every subordinate publication point, `parentManifestHash` MUST be present and MUST equal the `point.manifestHash` of the adopted parent publication point in `adoptedPublicationPoints` whose subordinate CA certificate led to `point`. If multiple valid parent paths exist to the same publication point, the RP MUST record the parent publication point actually traversed during validation.
-
-## Digest Calculation {#sec-digests}
-
-Both `fetchedPublicationPoints.digest` and `adoptedPublicationPoints.digest` are computed using the hash algorithm identified by `hashAlg`:
-
-* `fetchedPublicationPoints.digest` MUST be computed over the concatenation of the complete DER encoding of `trustAnchors` and the complete DER encoding of `fetchedPublicationPoints.publicationPoints`, including any `problems` fields present on those entries.
-* `adoptedPublicationPoints.digest` MUST be computed over the concatenation of the complete DER encoding of `trustAnchors` and the complete DER encoding of `adoptedPublicationPoints.publicationPoints`, including any `parentManifestHash` fields present on those entries.
-
-Both digests are deterministically recomputable from the contents of the CIR object itself.
-
-## Canonicalization Rules {#sec-canonical}
-
-To guarantee that identical input evidence yields identical digests and consistent encodings across independent implementations, producers MUST enforce the following rules:
-
-1. **Deterministic Ordering:** Repeating collections MUST NOT contain duplicate elements. Collections included in digest computations MUST be sorted in ascending unsigned byte order as follows, aligning with the ordering conventions of CCR {{I-D.ietf-sidrops-rpki-ccr}}:
-   * `fetchedPublicationPoints.publicationPoints` and `adoptedPublicationPoints.publicationPoints` MUST be sorted by `point.manifestHash`, breaking ties by `point.manifestUri` in ASCII byte order and, for `adoptedPublicationPoints`, then by `parentManifestHash`, with an omitted `parentManifestHash` ordered before a present value.
-   * `trustAnchors` MUST be sorted by `ski`, breaking ties by `certificate.hash` and `certificate.uri` if present.
-   * `problems` within a `FetchedPublicationPoint` MUST be sorted by `uri` in ASCII byte order.
-   * `failedFetches` is excluded from digest calculations and has no ordering requirement beyond element uniqueness.
-2. **Raw-Byte Hashing:** All object digests (`manifestHash`, `parentManifestHash`, `hash`, and `heldHash`) MUST be computed over the exact raw bytes held by the RP. Implementations MUST NOT parse and re-encode an object prior to hashing, even if the object is malformed or non-conformant.
-3. **Verbatim URIs:** All `URI` fields MUST preserve the exact character sequence as published in certificates, TALs, TAK objects, or manifests, without case folding, percent-encoding normalization, or path rewriting.
-4. **Empty Collections:** Any `OPTIONAL` collection (`problems`) that contains zero elements MUST be omitted entirely rather than encoded as an empty sequence. Any non-optional collection (`trustAnchors`, `publicationPoints`, `failedFetches`) that contains zero elements MUST be encoded as an empty DER `SEQUENCE` (`0x30 0x00`).
-5. **Timestamp Format:** `producedAt` MUST be encoded as a DER `GeneralizedTime` in UTC, accurate to whole seconds without fractional seconds and terminated by `"Z"` (`YYYYMMDDHHMMSSZ`).
-
-# Discrepancy Attribution and Operational Considerations {#sec-attribution}
-
-## Comparing CIR Records {#sec-comparing}
-
-To attribute an output discrepancy between two RPs, an analyst compares their corresponding CIR records by first checking `fetchedPublicationPoints.digest`, `failedFetches`, and `adoptedPublicationPoints.digest`. Categories that match require no further inspection; categories that differ classify the discrepancy into one of four cases:
-
-* **Observation Discrepancy (`fetchedPublicationPoints.digest` differs):** Compare the entries in `fetchedPublicationPoints` to find differing publication points and inspect `problems` to distinguish version skew from incomplete downloads. Next, investigate repository reachability, CDN synchronization, polling timing, and transport behavior.
-* **Selection Discrepancy (`fetchedPublicationPoints.digest` matches, `failedFetches` differs):** Both RPs held identical raw candidates but made different adoption or fallback choices. Compare `reason`, `failed`, and `fallback` for the differing CAs to identify divergence in manifest validation or cache retention rules.
-* **Upstream Validation Discrepancy (both above match, `adoptedPublicationPoints.digest` differs):** An upstream CA certificate validated differently on the two RPs, causing its subordinate subtree to be traversed on one RP and skipped on the other, or a publication point was reached via a different parent path. Reconstruct the traversal trees using `parentManifestHash` to collapse omitted downstream subtrees and locate the root differing edge; its `parentManifestHash` directly identifies the adopted parent publication point in `adoptedPublicationPoints` where subordinate CA certificate validation diverged, without retrieving raw manifests or certificates from an archive.
-* **Object Validation Discrepancy (both digests and `failedFetches` match, CCR differs):** Both RPs delivered identical publication point inputs to object validation. Inspect validation reference timestamps, local override policies such as SLURM {{RFC8416}}, software versions, and signed object validation logic.
-
-When both `fetchedPublicationPoints` and `failedFetches` differ simultaneously, comparison SHOULD begin with `fetchedPublicationPoints`. Additional `FailedFetch` entries carrying reason `unavailable` typically follow directly from missing or stale synchronization state and therefore reflect an underlying observation discrepancy.
-
-In addition, for any single RP run, the set of `point.manifestHash` values in `adoptedPublicationPoints` SHOULD match the set of manifest hashes recorded in the bound CCR's `ManifestState`. A mismatch within a single RP instance indicates an internal state-accounting or export defect in that RP.
-
-{{app-example}} illustrates this attribution workflow with a concrete manifest fallback scenario.
-
-## Operational Considerations {#sec-ops}
-
-### Pairing Records Across Asynchronous RPs {#sec-pairing}
-
-Independently operated RPs do not synchronize their polling intervals or completion timestamps. When comparing CIR records from two RPs whose `producedAt` timestamps differ by several minutes, normal repository publications occurring during the intervening window will appear as transient differences in `fetchedPublicationPoints`.
-
-Operators and monitoring platforms comparing asynchronous RPs SHOULD pair records with the closest `producedAt` timestamps and evaluate discrepancies across consecutive polling cycles. Publication-point differences in `fetchedPublicationPoints` that converge on the next polling cycle generally represent normal propagation skew, whereas differences that persist across multiple cycles or appear under deterministic repository replay indicate substantive operational or implementation divergence.
-
-### Generation Cost, Size, and Retention {#sec-size}
-
-Because RP implementations already read candidate files and compute SHA-256 digests during routine repository synchronization and manifest verification, generating a CIR record requires only sorting cached references and serializing DER structures, without additional cryptographic signature operations.
-
-At current global RPKI scale of tens of thousands of publication points, an uncompressed CIR record occupies several megabytes and compresses substantially with general-purpose algorithms such as gzip or Zstandard. Because CIR is an optional diagnostic artifact, operators MAY either export CIR alongside every validation run using a rolling retention window such as 24 to 72 hours for post-incident forensics, or retain lightweight top-level digests (`producedAt`, `ccrHash`, `fetchedPublicationPoints.digest`, and `adoptedPublicationPoints.digest`) routinely and archive full CIR payloads only when cross-RP CCR divergence or non-empty `failedFetches` events occur.
-
-# Security Considerations {#sec-security}
-
-CIR is a read-only diagnostic export format. It does not modify RP validation logic, trust anchor management, or router delivery protocols such as the RPKI-Router Protocol {{RFC8210}}, and therefore introduces no new attack surface into route origin or path validation decisions. Nevertheless, generating, storing, and sharing CIR records entails operational security and privacy considerations.
-
-## Disclosure of Local Configuration and Topology {#sec-sec-topology}
-
-`trustAnchors` and `fetchedPublicationPoints` expose the Subject Key Identifiers of all configured Trust Anchors, the URIs of TA certificates, and every publication point URI present in the RP's raw download view. For operators deploying private RPKI trust anchors or internal publication points, sharing unredacted CIR records externally can reveal internal network naming and routing policy topology.
-
-## Exposure of Fallback State and Implementation Fingerprints {#sec-sec-fingerprint}
-
-`failedFetches` and `adoptedPublicationPoints` reveal the exact historical cached manifests on which an RP is currently relying, as well as the specific validation rules under which candidate manifests were rejected. Real-time public exposure of CIR records could allow an adversary to identify when a target operator's RP is pinned to stale cached data {{STALLORIS}} or to fingerprint its exact RP software version and policy strictness.
-
-## Access Control and Transport Integrity {#sec-sec-access}
-
-Because of the configuration and operational state revealed by CIR, RP implementations SHOULD NOT expose CIR exports on unauthenticated public endpoints by default. When CIR files are exchanged across administrative domains for collaborative troubleshooting, operators SHOULD use authenticated and encrypted channels.
-
-A CIR object as defined in this document carries no digital signature; its internal digests and `ccrHash` support fast comparison and accidental corruption detection, not cryptographic origin authentication. Where integrity and authenticity across untrusted storage or transport are required, operators MUST rely on secure transport protocols or external cryptographic signatures.
-
-## Processing of Unverified Repository Inputs {#sec-sec-parsing}
-
-Generating `fetchedPublicationPoints` requires scanning and structurally parsing candidate `.mft` files from the raw download view without prior signature verification in order to populate `problems`. Implementations MUST enforce strict bounds on ASN.1 parsing depth, object size, and the number of entries in a manifest file list when constructing CIR records so that malformed or maliciously crafted repository files cannot trigger excessive memory allocation or denial of service during diagnostic export.
-
-# IANA Considerations {#sec-iana}
-
-## SMI Security for S/MIME Module Identifier {#sec-iana-mod}
-
-IANA is requested to allocate an object identifier in the "SMI Security for S/MIME Module Identifier" registry (`1.2.840.113549.1.9.16.0`) for the ASN.1 module defined in {{app-asn1}}:
-
-| Decimal | Description | References |
-|---|---|---|
-| TBD | `id-mod-rpkiCIR-2026` | This document, {{app-asn1}} |
-{: #tab-iana-mod title="SMI Security for S/MIME Module Identifier"}
-
-## SMI Security for S/MIME CMS Content Type {#sec-iana-ct}
-
-IANA is requested to allocate an object identifier in the "SMI Security for S/MIME CMS Content Type" registry (`1.2.840.113549.1.9.16.1`) for the CIR content type:
-
-| Decimal | Description | References |
-|---|---|---|
-| TBD | `id-ct-rpkiCanonicalInputRepresentation` | This document, {{sec-framing}} and {{app-asn1}} |
-{: #tab-iana-ct title="SMI Security for S/MIME CMS Content Type"}
-
-## Media Types {#sec-iana-media}
-
-IANA is requested to register two media types in the "Media Types" registry in accordance with {{RFC6838}}, mirroring the uncompressed and gzip-compressed media types defined for CCR {{I-D.ietf-sidrops-rpki-ccr}}.
-
-### `application/rpki-cir` {#sec-iana-media-cir}
-
-* **Type name:** `application`
-* **Subtype name:** `rpki-cir`
-* **Required parameters:** N/A
-* **Optional parameters:** N/A
-* **Encoding considerations:** binary (DER-encoded ASN.1 wrapped in CMS `ContentInfo`)
-* **Security considerations:** See {{sec-security}} of this document.
-* **Interoperability considerations:** N/A
-* **Published specification:** This document.
-* **Applications that use this media type:** RPKI Relying Party implementations, operators, and monitoring tools exchanging canonical input diagnostic records.
-* **Fragment identifier considerations:** N/A
-* **Additional information:**
-  * Magic number(s): N/A
-  * File extension(s): `.cir`
-  * Macintosh file type code(s): N/A
-* **Person & email address to contact for further information:** IETF SIDROPS Working Group (`sidrops@ietf.org`)
-* **Intended usage:** COMMON
-* **Restrictions on usage:** N/A
-* **Author:** IETF SIDROPS Working Group
-* **Change controller:** IETF
-
-### `application/rpki-cir+gzip` {#sec-iana-media-cir-gz}
-
-* **Type name:** `application`
-* **Subtype name:** `rpki-cir+gzip`
-* **Required parameters:** N/A
-* **Optional parameters:** N/A
-* **Encoding considerations:** binary (gzip-compressed `application/rpki-cir`)
-* **Security considerations:** See {{sec-security}} of this document and {{RFC6713}}.
-* **Interoperability considerations:** N/A
-* **Published specification:** This document.
-* **Applications that use this media type:** RPKI Relying Party implementations, operators, and monitoring tools archiving or transferring compressed canonical input diagnostic records.
-* **Fragment identifier considerations:** N/A
-* **Additional information:**
-  * Magic number(s): First two octets are `0x1f, 0x8b`
-  * File extension(s): `.cir.gz`
-  * Macintosh file type code(s): N/A
-* **Person & email address to contact for further information:** IETF SIDROPS Working Group (`sidrops@ietf.org`)
-* **Intended usage:** COMMON
-* **Restrictions on usage:** N/A
-* **Author:** IETF SIDROPS Working Group
-* **Change controller:** IETF
-
-## RPKI Repository Name Schemes {#sec-iana-ext}
-
-IANA is requested to register the `.cir` file extension in the "RPKI Repository Name Schemes" registry {{RFC6481}}:
-
-| Filename Extension | RPKI Object | Reference |
-|---|---|---|
-| `.cir` | Canonical Input Representation | This document |
-{: #tab-iana-ext title="RPKI Repository Name Schemes Registration"}
-
---- back
-
-# ASN.1 Module {#app-asn1}
-
-This appendix is normative.
+This section defines the normative Abstract Syntax Notation One (ASN.1) {{ITU.X680}} module for `RpkiCanonicalInputRepresentation` and specifies the semantics, digest calculation, and canonicalization rules for each field.
 
 ~~~ asn.1
 RPKI-CIR-2026
@@ -675,37 +247,135 @@ END
 ~~~
 {: sourcecode-markers="true"}
 
-# Worked Example: Manifest Renaming and Fallback {#app-example}
+## `version` {#sec-version}
 
-This appendix is informative.
+The version number of the `RpkiCanonicalInputRepresentation` syntax. For this specification, `version` MUST be `0` and, per DER rules for `DEFAULT` values, MUST be omitted in the encoding.
 
-Consider a CA (`CA-X`) that changes its manifest filename while resetting the manifest number in the new manifest (`new.mft`). `RP-1` implements the updated manifest handling rules of {{RFC9981}} and adopts `new.mft`. `RP-2` enforces legacy rules, treats the reset manifest number under the new filename as invalid, rejects `new.mft`, and falls back to a previously cached manifest (`old.mft`). Both RPs synchronize during the same window and hold identical files in their raw download views, including both `new.mft` and the lingering `old.mft`. {{tab-example-fallback}} summarizes the resulting CIR fields for `CA-X`.
+## `hashAlg` {#sec-hashalg}
 
-| CIR Field | RP-1 | RP-2 |
-|---|---|---|
-| `fetched` (`CA-X` entries) | `new.mft`, `old.mft` | `new.mft`, `old.mft` |
-| `fetched` digest | `H1` | `H1` (equal) |
-| `failedFetches` | Empty | `CA-X`: `invalid`, failed `new.mft`, fallback `old.mft` |
-| `adopted` (`CA-X` entry) | `new.mft` | `old.mft` |
-| `adopted` digest | `A1` | `A2` (not equal) |
-{: #tab-example-fallback title="CIR Comparison Under a Manifest Fallback Discrepancy"}
+The object identifier of the digest algorithm used for all `Digest` values in the CIR object. In version `0`, `hashAlg` MUST be `id-sha256` (`2.16.840.1.101.3.4.2.1`) {{RFC4055}}.
 
-Comparing the two records immediately yields matching `fetchedPublicationPoints.digest` values (`H1`), ruling out network unreachability, RRDP mirror inconsistency, or truncated downloads. The difference in `failedFetches` classifies the discrepancy as a **Selection Discrepancy** and pinpoints `CA-X`, the `invalid` rejection of `new.mft`, and the fallback to `old.mft`, directing investigation straight to manifest filename and number handling rules.
+## `producedAt` {#sec-producedat}
 
-By contrast, if `RP-2` had instead failed to retrieve `new.mft` due to a network timeout and continued using `old.mft`, both RPs would have produced the exact same output difference as above, yet `fetchedPublicationPoints.digest` would differ and `RP-2` would record `reason: unavailable` with `failed` omitted, directing troubleshooting toward repository connectivity and synchronization scheduling.
+The UTC timestamp at which the CIR record was generated, encoded as a DER `GeneralizedTime` accurate to whole seconds without fractional seconds and terminated by `"Z"` (`YYYYMMDDHHMMSSZ`). `producedAt` is excluded from the digest calculations of `fetchedPublicationPoints` and `adoptedPublicationPoints`.
 
-# Design Trade-offs and Open Issues {#app-open-issues}
+## `ccrHash` {#sec-ccrhash}
 
-*Note to RFC Editor: Please remove this appendix before publication.*
+An OPTIONAL digest binding this CIR record to the CCR record from the same validation run. When a CCR record is generated for the same run, `ccrHash` SHOULD be present and MUST equal the `hashAlg` digest of the complete DER-encoded CCR `ContentInfo` object. `ccrHash` is excluded from the category digest calculations.
 
-This initial specification prioritizes a self-contained data model and straightforward comparison semantics. Feedback from the working group and RP implementers is sought on the following areas for potential refinement in future revisions:
+## `trustAnchors` {#sec-trust-anchors}
 
-* **Compact and Differential Encoding:** Listing full publication point sets independently in `fetchedPublicationPoints`, `adoptedPublicationPoints`, and an accompanying CCR keeps each category self-contained and simple to inspect, at the cost of repeating unchanged publication point references. Future revisions could introduce a shared manifest table or differential encoding relative to `adoptedPublicationPoints` or CCR.
-* **Raw Download View Garbage-Collection Boundaries:** RP implementations vary in when they purge unreferenced or orphaned files from local storage, which can affect untraversed `.mft` entries in `fetchedPublicationPoints`. Implementation experience will inform whether `fetchedPublicationPoints` should distinguish active repository candidates from unreferenced local remnants or specify filtering rules prior to export.
-* **Candidate TA Certificates During TAK Rollovers:** Using `ski` in `TrustAnchorInput` identifies the active Trust Anchor key without depending on local `.tal` file bytes. However, during an in-band Trust Anchor Key (TAK) rollover acceptance window {{RFC9691}}, an RP may concurrently fetch a candidate successor TA certificate while still validating with the predecessor TA certificate. Future revisions can evaluate whether observed candidate TA certificates should be recorded separately from the TA certificate used for validation.
-* **Transport-Layer Diagnostics:** Metadata such as the transport protocol used per repository, RRDP session and serial numbers, and transport-level fallback events are excluded from content digests because they do not represent data differences, but could be added in an optional diagnostic extension block.
-* **Finer-Grained Failure Subcodes:** While the four primary `FetchFailureReason` values ensure deterministic classification, optional secondary subcodes could distinguish specific `invalid` causes such as signature verification failure, EE certificate revocation, or manifest number decrease or reset.
-* **Non-Strict Partial Adoption Semantics:** If an implementation operating outside strict {{RFC9286}} rules discards individual corrupted objects while still adopting unaffected objects from the same publication point, additional annotations would be needed to express partial publication-point adoption.
+A `SEQUENCE OF TrustAnchorInput` containing one entry for each configured Trust Anchor (configured via Trust Anchor Locators (TALs) {{RFC8630}} or updated via Trust Anchor Key (TAK) rollovers {{RFC9691}}):
+
+* `ski`: The 20-octet `SubjectKeyIdentifier` of the Trust Anchor public key, computed as the 160-bit SHA-1 hash of the `subjectPublicKey` BIT STRING value per Section 4.8.2 of {{RFC6487}}. This identifier is independent of local TAL file formatting and aligns with CCR's `TrustAnchorState`.
+* `certificate`: An OPTIONAL `ObjectRef` identifying the self-signed TA certificate used as input during the run. If no TA certificate was available, this field MUST be omitted.
+
+Because TA certificates are not listed on any manifest (whereas TAK signed objects are published on the TA's manifest and appear in normal publication point entries), `trustAnchors` is recorded as an independent input category and is excluded from the digest calculations of both `fetchedPublicationPoints` and `adoptedPublicationPoints`. Comparing `trustAnchors` between two RPs is a separate, direct comparison of the configured TA inputs.
+
+## `fetchedPublicationPoints` {#sec-fetched}
+
+Contains a summary `digest` and `publicationPoints`, a `SEQUENCE OF FetchedPublicationPoint` listing every candidate manifest present in the RP's raw download view upon completion of synchronization.
+
+Implementations MUST identify candidate manifests by the `.mft` filename suffix without performing cryptographic signature verification or certificate tree traversal. Unparseable or corrupted `.mft` files MUST still be included using the digest of their raw held bytes. If a repository is materialized more than once during a single run, every evaluated candidate manifest MUST be listed. Transport selection, RRDP session/serial values, and synchronization error codes are excluded.
+
+Each `FetchedPublicationPoint` contains:
+
+* `point`: The `PublicationPointRef` of the candidate manifest.
+* `problems`: An OPTIONAL `SEQUENCE OF FileProblem` capturing local file inconsistencies so that missing or corrupted payload files are not masked by matching manifest hashes.
+
+To populate `problems`, the RP parses the CMS wrapper {{RFC6488}} and Manifest payload {{RFC9286}} without verifying signatures and compares each entry in `fileList` against the raw download view:
+
+* If a listed file is absent, record `FileProblem` with `uri` set to its full rsync URI, `kind` set to `missing(0)`, and `heldHash` omitted.
+* If a listed file is present but its raw-byte digest differs from the manifest entry, record `uri`, `kind` set to `hashMismatch(1)`, and `heldHash` set to the digest of the locally held raw bytes.
+* If the candidate manifest cannot be parsed sufficiently to extract `fileList`, record a single `FileProblem` with `uri` set to `manifestUri`, `kind` set to `unparseable(2)`, and `heldHash` omitted.
+
+Files not listed on any candidate manifest MUST NOT be recorded. When no consistency problems exist, `problems` MUST be omitted.
+
+`fetchedPublicationPoints.digest` MUST be computed using `hashAlg` over the complete DER encoding of `fetchedPublicationPoints.publicationPoints` (including any `problems` fields).
+
+## `failedFetches` {#sec-failed}
+
+A `SEQUENCE OF FailedFetch` recording one entry per failed candidate evaluation on a traversed CA publication point under Section 6 of {{RFC9286}}. Each `FailedFetch` contains:
+
+* `caCertificate`: The `ObjectRef` of the CA certificate whose publication point experienced the failed fetch.
+* `reason`: A `FetchFailureReason` classifying the failure:
+  * `unavailable(0)`: No new candidate manifest could be obtained or read for this run (including sync failures where the raw download view retained prior state).
+  * `invalid(1)`: A candidate manifest was obtained but failed structural, CMS, signature, EE certificate, CRL revocation, manifest number, or filename validation checks.
+  * `stale(2)`: The candidate manifest passed structural and cryptographic checks, but the validation time is before `thisUpdate` or after `nextUpdate`.
+  * `incomplete(3)`: The candidate manifest was valid and current, but one or more listed files were missing or failed hash verification, or the applicable CRL was omitted.
+* `failed`: An OPTIONAL `PublicationPointRef` identifying the rejected candidate manifest.
+* `fallback`: An OPTIONAL `PublicationPointRef` identifying the previously cached manifest adopted in place of current data.
+
+When multiple failure conditions apply simultaneously, implementations MUST assign `reason` in the strict precedence order `unavailable`, `invalid`, `stale`, `incomplete`. {{tab-failed-fetch}} summarizes field population across operational cases.
+
+| Case | `reason` | `failed` | `fallback` |
+|---|---|---|---|
+| Sync failed, old used | `unavailable` | Omitted | Old manifest |
+| New rejected, fallback | `invalid`, `stale`, or `incomplete` | New manifest | Old manifest |
+| New rejected, no cache | `invalid`, `stale`, or `incomplete` | New manifest | Omitted |
+| None fetched, no cache | `unavailable` | Omitted | Omitted |
+| New manifest adopted | *(No entry)* | -- | -- |
+{: #tab-failed-fetch title="Populating FailedFetch Fields"}
+
+If multiple distinct candidate manifests are rejected for the same CA in one run (e.g., across RRDP and rsync fallback), a separate `FailedFetch` entry MUST be recorded for each rejected candidate. When no failed fetches occur, `failedFetches` MUST be encoded as an empty sequence.
+
+## `adoptedPublicationPoints` {#sec-adopted}
+
+Contains a summary `digest` and `publicationPoints`, a `SEQUENCE OF AdoptedPublicationPoint` recording every CA publication point adopted during certificate tree traversal—both newly fetched manifests passing publication-point checks and previously cached manifests retained via fallback. Untraversed publication points and publication points abandoned with no usable fallback MUST NOT be included.
+
+Each `AdoptedPublicationPoint` contains:
+
+* `point`: The `PublicationPointRef` of the adopted manifest.
+* `parentManifestHash`: An OPTIONAL `Digest` recording the `point.manifestHash` of the adopted parent publication point from which the RP traversed into `point`.
+
+For a root publication point reached directly from a Trust Anchor certificate in `trustAnchors`, `parentManifestHash` MUST be omitted. For every subordinate publication point, `parentManifestHash` MUST be present and MUST equal the `point.manifestHash` of the adopted parent entry in `adoptedPublicationPoints` whose subordinate CA certificate led to `point` (if multiple valid parent paths exist, record the parent actually traversed).
+
+`adoptedPublicationPoints.digest` MUST be computed using `hashAlg` over the complete DER encoding of `adoptedPublicationPoints.publicationPoints` (including `parentManifestHash`).
+
+## Reference Types and Canonicalization Rules {#sec-canonical}
+
+CIR uses two elementary reference types: `PublicationPointRef` (`manifestUri` and `manifestHash`) for manifests, and `ObjectRef` (`uri` and `hash`) exclusively for TA certificates in `trustAnchors` and CA certificates in `failedFetches`. Two references with identical URIs but different hashes MUST be treated as distinct entries.
+
+To ensure identical input evidence yields identical digests and encodings across independent implementations, producers MUST enforce the following rules:
+
+1. **Deterministic Ordering:** Repeating collections MUST NOT contain duplicate elements. Digested collections MUST be sorted in ascending unsigned byte order, aligning with CCR {{I-D.ietf-sidrops-rpki-ccr}}:
+   * `fetchedPublicationPoints.publicationPoints` and `adoptedPublicationPoints.publicationPoints` MUST be sorted by `point.manifestHash`, breaking ties by `point.manifestUri` in ASCII byte order and, for `adoptedPublicationPoints`, then by `parentManifestHash` (omitted ordered before present).
+   * `trustAnchors` MUST be sorted by `ski`, breaking ties by `certificate.hash` and `certificate.uri` if present.
+   * `problems` within a `FetchedPublicationPoint` MUST be sorted by `uri` in ASCII byte order.
+   * `failedFetches` is excluded from digest calculations and has no ordering requirement beyond uniqueness.
+2. **Raw-Byte Hashing:** All digests (`manifestHash`, `parentManifestHash`, `hash`, `heldHash`) MUST be computed over the exact raw bytes held by the RP without parsing and re-encoding, even for malformed objects.
+3. **Verbatim URIs:** All `URI` values MUST preserve the exact published character sequence without case folding, percent-encoding normalization, or path rewriting.
+4. **Empty Collections:** Any `OPTIONAL` collection (`problems`) with zero elements MUST be omitted rather than encoded as an empty sequence. Any non-optional collection (`trustAnchors`, `publicationPoints`, `failedFetches`) with zero elements MUST be encoded as an empty DER `SEQUENCE` (`0x30 0x00`).
+
+# Operational Considerations {#sec-ops}
+
+TBD.
+
+# Security Considerations {#sec-security}
+
+TBD.
+
+# IANA Considerations {#sec-iana}
+
+## SMI Security for S/MIME Registries {#sec-iana-smime}
+
+IANA is requested to allocate the following object identifiers referencing this document:
+
+* In the "SMI Security for S/MIME Module Identifier" registry (`1.2.840.113549.1.9.16.0`): `TBD` for `id-mod-rpkiCIR-2026` ({{sec-content}}).
+* In the "SMI Security for S/MIME CMS Content Type" registry (`1.2.840.113549.1.9.16.1`): `TBD` for `id-ct-rpkiCanonicalInputRepresentation` ({{sec-content-type}} and {{sec-content}}).
+
+## Media Types {#sec-iana-media}
+
+IANA is requested to register two media types in the "Media Types" registry per {{RFC6838}}, mirroring CCR {{I-D.ietf-sidrops-rpki-ccr}}:
+
+* **`application/rpki-cir`** — Type/Subtype: `application`/`rpki-cir`; Parameters: N/A; Encoding: binary (DER-encoded ASN.1 in CMS `ContentInfo`); Security: {{sec-security}}; Interoperability/Fragment: N/A; Specification: This document; Applications: RPKI RP implementations, operators, and diagnostic tools exchanging canonical input records; Magic number: N/A; File extension: `.cir`; Macintosh type: N/A; Contact: IETF SIDROPS Working Group (`sidrops@ietf.org`); Intended usage: COMMON (Restrictions: N/A); Author/Change controller: IETF SIDROPS Working Group / IETF.
+* **`application/rpki-cir+gzip`** — Type/Subtype: `application`/`rpki-cir+gzip`; Parameters: N/A; Encoding: binary (gzip-compressed `application/rpki-cir`); Security: {{sec-security}} and {{RFC6713}}; Interoperability/Fragment: N/A; Specification: This document; Applications: RPKI RP implementations, operators, and diagnostic tools archiving or transferring compressed canonical input records; Magic number: `0x1f, 0x8b`; File extension: `.cir.gz`; Macintosh type: N/A; Contact: IETF SIDROPS Working Group (`sidrops@ietf.org`); Intended usage: COMMON (Restrictions: N/A); Author/Change controller: IETF SIDROPS Working Group / IETF.
+
+## RPKI Repository Name Schemes {#sec-iana-ext}
+
+IANA is requested to register the filename extension `.cir` for "Canonical Input Representation" (referencing this document) in the "RPKI Repository Name Schemes" registry {{RFC6481}}.
+
+--- back
 
 # Acknowledgements
 {:numbered="false"}
